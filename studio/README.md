@@ -6,13 +6,23 @@ The standalone Rust visualizer builds as a Windows application and a static WebA
 
 Select **Play demo** or **Open audio**. Use **Mic** for live input. On Windows, **System** listens to the default output mix. In a supported browser, **Tab audio** opens the screen picker. Pick a tab and enable audio sharing. Capture audio is analyzed locally and never monitored through the speakers.
 
+## Fly through Cosmic Mandala
+
+Select **Scene → Cosmic Mandala → 3D**. Drag across the scene to orbit, then release to ease back to the camera path. Press **D** or click **Fly through** for one continuous pass through all three openings. The camera arrives at a second instance of the same flower. **Classic** recalls the previous flat Mandala.
+
+**Auto flight** is on by default. Cinematic holds a wider view between passes. Dive launches more often. Turn Auto flight off to cue each pass yourself or add a **Drop → Fly through** route. A new cue during a flight is ignored. Camera speed affects timing within a bounded range so a slowdown can’t strand the camera between rings.
+
+Each of the 24 petals has a spring at the hinge and a flexible tip. The inner petals curl on hats, the middle crown follows voice and opens on snares, and the outer petals cup on sustained bass and unfurl on kicks. Each listens to a different mix of nearby frequencies. **Layer spacing** changes the distance between crowns.
+
+In **Modulation**, select **Inner fold**, **Middle fold** or **Outer fold** as the target. Choose **All eight** or a single numbered petal. A pale edge marks the selected petal while editing. Its number stays with it as the crown rotates. Positive depth curls the petal toward the camera. Negative depth opens it. For example, try Voice on middle petal 2 at +35% and Snare on middle petal 6 at −45% with Pulse. A single-petal route adds to the crown’s current setting.
+
 ## Shape a performance
 
 - **Scene** opens on Cosmic Mandala. Eightfold crowns counter-rotate over the nebula. Bass pushes the outside crown, midrange and highs unfold inner petals, snare changes the turn, and hats light the tips. Try Flow Field, Torus Field, Volumetric Waveform, Tunnel, Lava Choir, Plasma Globe, Helix, Bloom or Vortex. Wave height appears on the waveform scene. Lava Choir runs four spring-linked bodies with sixteen nodes.
 - **Style** controls the screen effect, brightness, glow, hue, camera, background and accents. Choose Still, Drift, Orbit, Dive, Cinematic or Flow for the camera. Nebula, Starfield, Aurora and Glow each have their own light and speed controls. Select None for a black backdrop.
 - **Modulation** supports twelve independent routes. Choose a route, then pick a signal from the menu or click a live meter. Hover over a meter for its meaning. A checked route is active. Click the cross to remove it.
 - **Double-click a number** to type beyond its slider range, then press Enter. For example, type 325 for 325% Reactivity. Numeric limits are shown on hover. Positive or negative depth adds to the base value. A depth of 50% adds up to 0.5× on a speed control or 50 percentage points on a percent control. Routed controls show a live value and a moving marker.
-- **Save look** stores one setup on the current device, including the routes. **Restore** recalls it. Earlier Studio looks keep their settings and start with no routes. **Defaults** loads the new Mandala setup without overwriting the saved look. Classic Torus shows use a separate format.
+- **Save look** stores one setup on the current device, including the routes. **Restore** recalls it. Older looks retain their saved settings and routes. Missing controls use defaults. **Defaults** loads the new Mandala setup without overwriting the saved look. Classic Torus shows use a separate format.
 
 ### Try these routes
 
@@ -31,6 +41,7 @@ Linear follows the input, Soft lifts quiet sounds, and Sharp favors peaks. Gate 
 | --- | --- |
 | Space | Start the demo, play or pause a file, or stop capture |
 | Left and right arrows | Change scene |
+| D | Fly through the 3D Mandala |
 | F | Full screen |
 | H | Hide controls |
 | Escape or click the clean view | Return to the editor |

@@ -1,6 +1,8 @@
 mod analysis;
 mod audio;
 mod engine;
+mod flight;
+mod folds;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "native_audio.rs"]
 mod host;
@@ -122,6 +124,9 @@ impl eframe::App for Studio {
             }
             if ctx.input(|i| i.key_pressed(Key::H)) {
                 self.focus = !self.focus;
+            }
+            if self.look.spatial() && ctx.input(|i| i.key_pressed(Key::D) && !i.modifiers.any()) {
+                self.engine.flight.launch();
             }
             if ctx.input(|i| i.key_pressed(Key::F)) {
                 self.toggle_fullscreen(ctx);

@@ -1,5 +1,6 @@
 use eframe::{egui, egui_wgpu, wgpu};
 use wgpu::util::DeviceExt;
+mod mandala;
 
 const SCENE: &str = concat!(
     include_str!("globals.wgsl"),
@@ -22,8 +23,8 @@ const POST: &str = concat!(
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 #[cfg(test)]
 #[test]
-fn validates_both_passes_and_uniform_layout() {
-    for source in [SCENE, POST] {
+fn validates_shaders_and_uniform_layout() {
+    for source in [SCENE, POST, mandala::SOURCE] {
         let shader = naga::front::wgsl::parse_str(source)
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
         let layout = shader
@@ -62,14 +63,23 @@ pub struct Frame {
     pub bodies: [[f32; 4]; 16],
     pub wave: [[f32; 4]; 32],
     pub bars: [[f32; 4]; 9],
+    pub observer: [f32; 4],
+    pub forward: [f32; 4],
+    pub right: [f32; 4],
+    pub up: [f32; 4],
+    pub bloom: [f32; 4],
+    pub framing: [f32; 4],
+    pub petals: [[f32; 4]; 24],
 }
 
 struct Surface {
+    targets: Option<mandala::Targets>,
     size: [u32; 2],
     view: wgpu::TextureView,
     bindings: wgpu::BindGroup,
 }
 struct Resources {
+    mandala: mandala::Mandala,
     post: wgpu::RenderPipeline,
     surface: Option<Surface>,
     pipeline: wgpu::RenderPipeline,
@@ -122,6 +132,7 @@ pub fn setup(state: &egui_wgpu::RenderState) {
         }],
     });
     state.renderer.write().callback_resources.insert(Resources {
+        mandala: mandala::Mandala::new(device, &uniforms),
         post,
         surface: None,
         pipeline,
@@ -184,13 +195,28 @@ impl egui_wgpu::CallbackTrait for Frame {
                 ],
             });
             gpu.surface = Some(Surface {
+                targets: None,
                 size,
                 view,
                 bindings,
             });
         }
-        let surface = gpu.surface.as_ref().unwrap();
+        let surface = gpu.surface.as_mut().unwrap();
         queue.write_buffer(&gpu.uniforms, 0, bytemuck::bytes_of(self));
+        if self.observer[3] > 0. {
+            let targets = surface
+                .targets
+                .get_or_insert_with(|| mandala::Targets::new(device, size));
+            gpu.mandala.draw(
+                encoder,
+                &surface.view,
+                targets,
+                self.detail[0] + self.accents[2] > 0.,
+                self.bloom[1],
+            );
+            return Vec::new();
+        }
+        surface.targets = None;
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Torus • world pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {

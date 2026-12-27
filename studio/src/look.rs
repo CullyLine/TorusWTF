@@ -37,6 +37,7 @@ pub const STYLES: [&str; 11] = [
 pub const BACKGROUNDS: [&str; 5] = ["None", "Nebula", "Starfield", "Aurora", "Glow"];
 pub const CAMERAS: [&str; 6] = ["Still", "Drift", "Orbit", "Dive", "Cinematic", "Flow"];
 pub const SLOTS: usize = 12;
+pub const MANDALA: usize = 3;
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Curve {
@@ -62,7 +63,7 @@ macro_rules! controls {
     ($($id:ident $field:ident $name:literal $default:literal $low:literal $high:literal $limit:literal),+ $(,)?) => {
         #[derive(Serialize,Deserialize,Debug,Clone,Copy,PartialEq,Eq)]
         #[serde(rename_all="snake_case")]
-        pub enum Target { $($id),+, NextScene, PreviousScene, RandomScene, NextPalette, RandomPalette, NextStyle, RandomStyle, NextShot }
+        pub enum Target { $($id),+, NextScene, PreviousScene, RandomScene, NextPalette, RandomPalette, NextStyle, RandomStyle, NextShot, FlyThrough }
         #[derive(Serialize,Deserialize,Debug,Clone,Copy,PartialEq)]
         #[serde(default)]
         pub struct Knobs { $(pub $field:f32),+ }
@@ -71,9 +72,9 @@ macro_rules! controls {
         }
         impl Target {
             pub const KNOBS:&[Self]=&[$(Self::$id),+];
-            pub const EVENTS:&[Self]=&[Self::NextScene, Self::PreviousScene, Self::RandomScene, Self::NextPalette, Self::RandomPalette, Self::NextStyle, Self::RandomStyle, Self::NextShot];
+            pub const EVENTS:&[Self]=&[Self::NextScene, Self::PreviousScene, Self::RandomScene, Self::NextPalette, Self::RandomPalette, Self::NextStyle, Self::RandomStyle, Self::NextShot, Self::FlyThrough];
             pub fn name(self)->&'static str {match self { $(Self::$id=>$name,)+
-                Self::NextScene=>"Next scene", Self::PreviousScene=>"Previous scene", Self::RandomScene=>"Random scene", Self::RandomPalette=>"Random palette", Self::RandomStyle=>"Random style",Self::NextPalette=>"Next palette",Self::NextStyle=>"Next style",Self::NextShot=>"Next shot",
+                Self::NextScene=>"Next scene", Self::PreviousScene=>"Previous scene", Self::RandomScene=>"Random scene", Self::RandomPalette=>"Random palette", Self::RandomStyle=>"Random style",Self::NextPalette=>"Next palette",Self::NextStyle=>"Next style",Self::NextShot=>"Next shot", Self::FlyThrough=>"Fly through",
             }}
             pub fn range(self)->(f32,f32,f32){match self { $(Self::$id=>($low,$high,$limit),)+ _=>(0.,1.,1.) }}
             pub fn knob(self,k:&mut Knobs)->&mut f32 {match self { $(Self::$id=>&mut k.$field,)+ _=>unreachable!() }}
@@ -88,6 +89,10 @@ controls!(
     Zoom zoom "Zoom" 0.86 0.25 1.6 4.,
     Twist twist "Twist" 0.5 0. 1. 3.,
     Particles particles "Particles" 1. 0. 2. 5.,
+    InnerFold inner_fold "Inner fold" 0.5 0. 1. 2.,
+    MiddleFold middle_fold "Middle fold" 0.5 0. 1. 2.,
+    OuterFold outer_fold "Outer fold" 0.5 0. 1. 2.,
+    Spacing spacing "Layer spacing" 1. 0. 1.5 2.,
     WaveHeight wave_height "Wave height" 0.58 0. 1. 3.,
     Brightness brightness "Brightness" 0.81 0. 1. 3.,
     Glow glow "Glow" 0.43 0. 1. 3.,
@@ -103,6 +108,14 @@ controls!(
     Hue hue "Hue shift" 0. 0. 1. 4.,
 );
 impl Target {
+    pub fn crown(self) -> Option<usize> {
+        match self {
+            Self::InnerFold => Some(0),
+            Self::MiddleFold => Some(1),
+            Self::OuterFold => Some(2),
+            _ => None,
+        }
+    }
     pub fn floor(self) -> f32 {
         if self == Self::Zoom {
             0.08
@@ -118,6 +131,9 @@ impl Target {
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 pub struct Route {
     pub enabled: bool,
+    /// Zero drives a whole crown. Petals 1 through 8 rotate with the crown.
+    #[serde(default)]
+    pub petal: usize,
     pub source: usize,
     pub target: Target,
     pub depth: f32,
@@ -126,9 +142,15 @@ pub struct Route {
     pub release: f32,
 }
 impl Route {
+    pub fn petal_id(self) -> Option<usize> {
+        let crown = self.target.crown()?;
+        let sector = self.petal.checked_sub(1)?;
+        (sector < 8).then(|| 8 * crown + sector)
+    }
     pub fn new(source: usize, target: Target, depth: f32) -> Self {
         Self {
             enabled: true,
+            petal: 0,
             source,
             target,
             depth,
@@ -139,6 +161,7 @@ impl Route {
     }
     fn valid(self) -> bool {
         self.source < crate::analysis::COUNT
+            && self.petal <= 8
             && (-8.0..=8.).contains(&self.depth)
             && (0.01..=1.).contains(&self.threshold)
             && (0.0..=10.).contains(&self.release)
@@ -148,6 +171,10 @@ impl Route {
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 pub struct Look {
     pub scene: usize,
+    #[serde(default)]
+    pub classic_mandala: bool,
+    #[serde(default)]
+    pub manual_flight: bool,
     pub palette: usize,
     #[serde(default)]
     pub style: usize,
@@ -174,7 +201,9 @@ impl Default for Look {
             ..Route::new(7, Target::CameraSpeed, 1.35)
         });
         Self {
-            scene: 3,
+            scene: MANDALA,
+            classic_mandala: false,
+            manual_flight: false,
             palette: 0,
             style: 5,
             background: 1,
@@ -186,6 +215,9 @@ impl Default for Look {
 }
 
 impl Look {
+    pub fn spatial(&self) -> bool {
+        self.scene == MANDALA && !self.classic_mandala
+    }
     fn valid(&self) -> bool {
         let mut values = self.knobs;
         self.scene < SCENES.len()
@@ -262,6 +294,12 @@ mod tests {
     fn saved_looks_preserve_routes_and_overrides() {
         let mut look = Look::default();
         look.knobs.reaction = 3.85;
+        look.manual_flight = true;
+        look.knobs.spacing = 1.35;
+        look.routes[4] = Some(Route {
+            petal: 8,
+            ..Route::new(3, Target::OuterFold, -0.22)
+        });
         look.routes[5] = Some(Route::new(21, Target::Hue, -1.5));
         assert_eq!(decode(&serde_json::to_string(&look).unwrap()), Some(look));
         let first=decode(r#"{"scene":1,"palette":2,"reaction":1.3,"speed":2.0,"zoom":0.65,"twist":0.2,"glow":0.55}"#).unwrap();
@@ -269,6 +307,10 @@ mod tests {
         assert_eq!(first.knobs.zoom, 0.65);
         assert_eq!(first.scene, 1);
         assert!(first.routes.iter().all(Option::is_none));
+        assert_eq!(first.knobs.inner_fold, 0.5);
+        assert!(!first.manual_flight);
+        let legacy:Route=serde_json::from_str(r#"{"enabled":true,"source":4,"target":"zoom","depth":0.25,"curve":"Linear","threshold":0.5,"release":0.5}"#).unwrap();
+        assert_eq!(legacy.petal, 0);
     }
     #[test]
     fn rejects_invalid_data() {

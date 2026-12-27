@@ -137,6 +137,18 @@ fn fs_main(v:Vertex)->@location(0) vec4f{
     let size=max(1.0,min(g.screen.x,g.screen.y));
     let p=v.xy*g.screen.xy/size;
     var color=tap(p);
+    if g.observer.w>0.0 && g.tuning.z>0.001{
+        // Local light spill from bright inlays and tips only. Keep the
+        // background dark and the fine facets legible during a close pass.
+        var haze=vec3f(0.0);
+        var axis=vec2f(0.006,0.0);
+        for(var i=0;i<12;i++){
+            let c=tap(p+axis*(1.0+0.46*f32(i)));
+            haze+=c*c*smoothstep(0.13,0.52,max(c.x,max(c.y,c.z)));
+            axis=vec2f(-0.737369*axis.x-0.67549*axis.y,0.67549*axis.x-0.737369*axis.y);
+        }
+        color+=haze*(0.165*g.tuning.z)*(1.-color);
+    }
     if g.lens.w>0.5 && g.fx.x>0.0001 {
         let layer=styled(p,color,2.0/size,g.fx.x);
         color=mix(color,layer,min(1.0,g.fx.x))*(1.0+0.25*max(0.0,g.fx.x-1.0));

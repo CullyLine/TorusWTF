@@ -41,7 +41,7 @@ fn sliders(ui: &mut Ui, s: &mut Studio, keys: &[Target]) {
             .routes
             .iter()
             .flatten()
-            .any(|r| r.enabled && r.target == key);
+            .any(|r| r.enabled && r.target == key && r.petal_id().is_none());
         let suffix = match key {
             CameraSpeed | Speed | BackgroundSpeed | Zoom => "x",
             _ => "%",
@@ -266,6 +266,10 @@ impl Studio {
             res.on_hover_text(*name);
         }
 
+        if self.look.scene == look::MANDALA {
+            ui.add_space(4.);
+            self.mandala_controls(ui);
+        }
         section(ui, "AUDIO RESPONSE");
         sliders(ui, self, &[Reaction, Intensity, Punch]);
         section(ui, "GEOMETRY");
@@ -278,6 +282,53 @@ impl Studio {
                 .size(12.)
                 .color(DIM),
         );
+    }
+    fn mandala_controls(&mut self, ui: &mut Ui) {
+        let row = area(ui, 29.);
+        let w = (row.width() - 12.) * 0.25;
+        for (i, caption) in ["3D", "Classic"].iter().enumerate() {
+            if button(
+                ui,
+                rect(row.left() + (w + 6.) * i as f32, row.top(), w, 29.),
+                caption,
+                "",
+                caption,
+                self.look.classic_mandala == (i == 1),
+            ) {
+                self.look.classic_mandala = i == 1;
+            }
+        }
+        let flying = self.engine.flight.active();
+        if button(
+            ui,
+            rect(row.right() - 2. * w, row.top(), 2. * w, 29.),
+            "Fly through all three crowns  •  D",
+            "",
+            if flying {
+                "In flight"
+            } else {
+                "Fly through   D"
+            },
+            flying,
+        ) {
+            self.look.classic_mandala = false;
+            self.engine.flight.launch();
+        }
+        if self.look.classic_mandala {
+            return;
+        }
+        ui.horizontal(|ui| {
+            let mut auto = !self.look.manual_flight;
+            let toggle = ui.checkbox(&mut auto, "Auto flight");
+            if toggle.on_hover_text("Cinematic and Dive cross the center at intervals. Turn off to cue each flight.").changed() {
+                self.look.manual_flight = !auto;
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(RichText::new("Drag the scene to orbit").color(DIM).size(12.));
+            });
+        });
+        sliders(ui, self, &[Spacing, InnerFold, MiddleFold, OuterFold]);
+        ui.label(RichText::new("Highs curl the inner petals. Voice and snare move the middle. Bass and kick drive the outer ring.").color(DIM).size(12.));
     }
     fn style_controls(&mut self, ui: &mut Ui) {
         section(ui, "SCREEN STYLE");
@@ -298,6 +349,7 @@ impl Studio {
     }
 
     fn modulation(&mut self, ui: &mut Ui) {
+        let spatial = self.look.spatial();
         let slots = &mut self.look.routes;
         if slots[self.editing_route].is_none() {
             self.editing_route = slots.iter().position(Option::is_some).unwrap_or(0);
@@ -342,7 +394,10 @@ impl Studio {
                 )
                 .on_hover_text("Enable route");
                 let pick = rect(row.left() + 30., row.top(), row.width() - 60., 30.);
-                let text = format!("{}    /    {}", SIGNALS[route.source], route.target.name());
+                let mut text = format!("{}    /    {}", SIGNALS[route.source], route.target.name());
+                if route.petal_id().is_some() {
+                    text.push_str(&format!(" #{}", route.petal));
+                }
                 if press(ui, pick, "Edit route").clicked() {
                     self.editing_route = i;
                 }
@@ -399,6 +454,24 @@ impl Studio {
                         }
                     });
             });
+            if r.target.crown().is_some() {
+                select(
+                    ui,
+                    "Petal",
+                    &mut r.petal,
+                    &[
+                        "All eight",
+                        "Petal 1",
+                        "Petal 2",
+                        "Petal 3",
+                        "Petal 4",
+                        "Petal 5",
+                        "Petal 6",
+                        "Petal 7",
+                        "Petal 8",
+                    ],
+                );
+            }
             if !r.target.event() {
                 let mut idx = Curve::ALL.iter().position(|c| *c == r.curve).unwrap();
                 select(
@@ -435,6 +508,12 @@ impl Studio {
                 None,
             );
             let hint = match r.target {
+                Spacing | InnerFold | MiddleFold | OuterFold | FlyThrough if !spatial => {
+                    "Choose Cosmic Mandala in 3D for this route."
+                }
+                FlyThrough => {
+                    "Triggers a flight on the rising edge. Further hits wait until the flight ends."
+                }
                 Amount if self.look.style == 0 => "Select an effect in Style to see this route.",
                 CameraSpeed | Travel | NextShot | Recoil if self.look.camera == 0 => {
                     "Select a moving camera in Style to see this route."

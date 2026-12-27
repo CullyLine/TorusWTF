@@ -283,10 +283,31 @@ impl Studio {
             if compact { w } else { w - sidebar },
             (h - top - bottom).max(1.),
         );
+        if self.look.spatial() && !clean && (!compact || !self.panel) {
+            let grab = ui
+                .interact(
+                    stage.shrink2(vec2(0., 55.)),
+                    ui.id().with("Orbit Mandala"),
+                    Sense::drag(),
+                )
+                .on_hover_cursor(CursorIcon::Grab);
+            if grab.dragged() {
+                let delta = grab.drag_delta() * (3.4 / stage.width().min(stage.height()).max(1.));
+                self.engine.flight.orbit(delta.x, delta.y);
+                ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+            }
+        }
         let ppp = ui.ctx().pixels_per_point();
         let l = self.look;
         params.screen[0] = stage.width() * ppp;
         params.screen[1] = stage.height() * ppp;
+        // Identify the edited petal only in the routing panel. Keep the
+        // performance view and PNG exports free of selection marks.
+        if !clean && self.panel && self.tab == 2 && l.spatial() {
+            if let Some(id) = l.routes[self.editing_route].and_then(look::Route::petal_id) {
+                params.framing[2] = (id + 1) as f32;
+            }
+        }
         ui.painter()
             .add(eframe::egui_wgpu::Callback::new_paint_callback(
                 stage, params,

@@ -18,7 +18,10 @@ struct Envelope {
 impl Envelope {
     fn follow(&mut self, route: Route, x: f32, dt: f32) -> (f32, bool) {
         if self.last.is_none_or(|r| {
-            r.source != route.source || r.target != route.target || r.curve != route.curve
+            r.source != route.source
+                || r.target != route.target
+                || r.curve != route.curve
+                || r.petal != route.petal
         }) {
             *self = Self::default();
         }
@@ -64,15 +67,19 @@ pub struct Engine {
     background: f32,
     travel: [f32; 4],
     choir: Choir,
+    crowns: crate::folds::Crowns,
+    pub flight: crate::flight::Flight,
 }
 
 impl Engine {
     pub fn clear_audio(&mut self) {
+        self.crowns.clear_audio();
         self.routes = Default::default();
         self.signals.fill(0.);
     }
 
-    fn apply_routes(&mut self, look: &mut Look, dt: f32) {
+    fn apply_routes(&mut self, look: &mut Look, dt: f32) -> [f32; 24] {
+        let mut offsets = [0.; 24];
         let mut k = look.knobs;
         for (env, slot) in self.routes.iter_mut().zip(look.routes) {
             let Some(route) = slot.filter(|r| r.enabled) else {
@@ -80,7 +87,9 @@ impl Engine {
                 continue;
             };
             let (delta, edge) = env.follow(route, self.signals[route.source], dt);
-            if !route.target.event() {
+            if let Some(id) = route.petal_id() {
+                offsets[id] += delta;
+            } else if !route.target.event() {
                 *route.target.knob(&mut k) += delta;
             } else if edge {
                 // A shuffle never re-selects the current scene. Keep the same
@@ -102,15 +111,19 @@ impl Engine {
                     Target::NextPalette => look.palette = (look.palette + 1) % PALETTES.len(),
                     Target::NextStyle => look.style = 1 + look.style % (STYLES.len() - 1),
                     Target::NextShot => self.shot += 4.25,
+                    Target::FlyThrough if look.spatial() => self.flight.launch(),
+                    Target::FlyThrough => {}
                     _ => unreachable!(),
                 }
             }
         }
+        let folds = [k.inner_fold, k.middle_fold, k.outer_fold];
         for &target in Target::KNOBS {
             let v = target.knob(&mut k);
             *v = v.clamp(target.floor(), target.range().2);
         }
         self.live = k;
+        std::array::from_fn(|id| folds[id / 8] + offsets[id])
     }
 
     fn camera_pose(&self, mode: usize, k: Knobs, beat: [f32; 4], kick: f32) -> ([f32; 4], f32) {
@@ -176,7 +189,7 @@ impl Engine {
         bars: &[f32; 36],
     ) -> Frame {
         self.signals = signals;
-        self.apply_routes(look, dt);
+        let folds = self.apply_routes(look, dt);
         let k = self.live;
         // Leave headroom at 200% and keep quiet parts distinct from transients.
         let drive = |x: f32, gain: f32| {
@@ -245,6 +258,12 @@ impl Engine {
         for (slot, &value) in frame.bars.iter_mut().flatten().zip(bars) {
             *slot = drive(value, k.intensity);
         }
+        if look.spatial() {
+            frame.petals = self.crowns.step(dt, &frame, folds);
+            self.flight.update(dt, look, k, &mut frame);
+        } else {
+            self.flight = Default::default();
+        }
         frame
     }
 }
@@ -252,6 +271,45 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn individual_route_moves_only_its_petal_and_combines_with_crown() {
+        let mut e = Engine::default();
+        let mut look = Look::default();
+        look.routes[2] = Some(Route {
+            petal: 6,
+            ..Route::new(10, Target::MiddleFold, 0.5)
+        });
+        look.routes[3] = Some(Route::new(4, Target::MiddleFold, -0.2));
+        e.signals[10] = 0.8;
+        e.signals[4] = 0.5;
+        let levels = e.apply_routes(&mut look, 0.016);
+        for (i, &f) in levels.iter().enumerate() {
+            let expected = match i {
+                13 => 0.8,
+                8..=15 => 0.4,
+                _ => 0.5,
+            };
+            assert!((f - expected).abs() < 0.001);
+        }
+        assert_eq!(look.knobs.middle_fold, 0.5);
+    }
+    #[test]
+    fn drop_can_cue_a_manual_pass_and_classic_mode_exits_it() {
+        let mut e = Engine::default();
+        let mut look = Look {
+            manual_flight: true,
+            ..Look::default()
+        };
+        look.routes[2] = Some(Route::new(9, Target::FlyThrough, 1.));
+        let mut signals = [0.; COUNT];
+        signals[9] = 1.;
+        let view = e.frame(&mut look, 0.016, signals, &[0.; N], &[0.; 36]);
+        assert!(view.bloom[1] > 0. && e.flight.active());
+        look.classic_mandala = true;
+        let view = e.frame(&mut look, 0.016, signals, &[0.; N], &[0.; 36]);
+        assert_eq!(view.observer[3], 0.);
+        assert!(!e.flight.active());
+    }
     #[test]
     fn routes_grow_from_zero_and_never_accumulate() {
         let mut e = Engine::default();

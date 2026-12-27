@@ -16,6 +16,13 @@ struct Globals {
     bodies: array<vec4f,16>,
     wave: array<vec4f,32>,
     bars: array<vec4f,9>,
+    observer: vec4f,
+    forward: vec4f,
+    right: vec4f,
+    up: vec4f,
+    bloom: vec4f,
+    framing: vec4f,
+    petals: array<vec4f,24>,
 };
 @group(0) @binding(0) var<uniform> g: Globals;
 
