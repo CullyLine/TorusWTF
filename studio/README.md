@@ -1,12 +1,31 @@
 # Torus Studio
 
-The standalone Rust visualizer builds as a Windows application and a static WebAssembly site. Both run the same egui controls, short-window FFT analysis and WGSL shader. No accounts, cloud processing, payments, Node.js or database setup is required. The original Next.js app lives separately in `apps/visualizer`.
+The standalone Rust visualizer builds as a Windows application and a static WebAssembly site. Both run the same egui controls, audio analysis, modulation, camera and two-pass WGSL renderer. No accounts, cloud processing, payments, Node.js or database setup is required. The original Next.js app lives separately in `apps/visualizer`.
 
 ## Play
 
 Select **Play demo** or **Open audio**. Use **Mic** for live input. On Windows, **System** listens to the default output mix. In a supported browser, **Tab audio** opens the screen picker. Pick a tab and enable audio sharing. Capture audio is analyzed locally and never monitored through the speakers.
 
-Switch between Helix, Bloom and Vortex. Adjust reactivity, speed, zoom, twist and glow. **Save look** stores one setting on the current device. **Restore** recalls it. The new settings are independent of classic Torus shows.
+## Shape a performance
+
+- **Scene** opens on Cosmic Mandala. Eightfold crowns counter-rotate over the nebula. Bass pushes the outside crown, midrange and highs unfold inner petals, snare changes the turn, and hats light the tips. Try Flow Field, Torus Field, Volumetric Waveform, Tunnel, Lava Choir, Plasma Globe, Helix, Bloom or Vortex. Wave height appears on the waveform scene. Lava Choir runs four spring-linked bodies with sixteen nodes.
+- **Style** controls the screen effect, brightness, glow, hue, camera, background and accents. Choose Still, Drift, Orbit, Dive, Cinematic or Flow for the camera. Nebula, Starfield, Aurora and Glow each have their own light and speed controls. Select None for a black backdrop.
+- **Modulation** supports twelve independent routes. Choose a route, then pick a signal from the menu or click a live meter. Hover over a meter for its meaning. A checked route is active. Click the cross to remove it.
+- **Double-click a number** to type beyond its slider range, then press Enter. For example, type 325 for 325% Reactivity. Numeric limits are shown on hover. Positive or negative depth adds to the base value. A depth of 50% adds up to 0.5× on a speed control or 50 percentage points on a percent control. Routed controls show a live value and a moving marker.
+- **Save look** stores one setup on the current device, including the routes. **Restore** recalls it. Earlier Studio looks keep their settings and start with no routes. **Defaults** loads the new Mandala setup without overwriting the saved look. Classic Torus shows use a separate format.
+
+### Try these routes
+
+| Signal | Target | Response | Result |
+| --- | --- | --- | --- |
+| Impact | Style amount | Sharp | The default Octagram Bloom starts at 0%, peaks at up to 74% on a strong attack and fades quickly. |
+| Swell | Camera speed | Linear | The default Cinematic camera builds from 0.62× toward 1.97×. Changing speed keeps the current position. |
+| Kick | Zoom | Pulse | Set depth to 12%, threshold to 60% and release to 0.18 s for a short camera punch. |
+| Snare | Emitter burst | Pulse | A 100% depth with a 0.3 s release sends particles out on snare accents. |
+| Tension | Brightness | Soft | Try −20% depth to dim a build-up. |
+| Drop | Next shot | Threshold crossing | A crossing cuts to a new camera position. Cooldown limits repeat cuts. |
+
+Linear follows the input, Soft lifts quiet sounds, and Sharp favors peaks. Gate stays open while the signal is high. Pulse fires once on the rising edge. Release is the time for the envelope to fall to about 37% without new input. The scene, palette, style and shot actions use threshold and cooldown directly.
 
 | Key | Action |
 | --- | --- |
@@ -32,8 +51,8 @@ For the browser build, enable `wasm32-unknown-unknown` with rustup. Run `bash bu
 
 ## Beta deployment
 
-The beta uses a separate Vercel project with `studio` as the root. The framework preset is Other. The build script sets up the Rust target, bundles Wasm and copies the static assets to `dist`. Keep the beta branch separate from the classic site's production branch.
+The beta uses a separate Vercel project with `studio` as the root. The framework preset is Other. The build script sets up the Rust target, bundles Wasm and copies the static assets to `dist`. Pushes to `codex/torus-studio` update [beta.torus.wtf](https://beta.torus.wtf) via the Git integration. Keep the beta branch separate from the classic site’s production branch.
 
 ## Scope
 
-This build measures bass, mids, treble and bass transients using the latest 2,048 samples. It has no full song analysis, video encoding or separate Projector window yet. It exports stills. Device capture depends on browser and operating system support.
+The analyzer combines a 2,048-sample FFT with recent level, onset and rhythm history for 22 signals. Voice, instrument and phrase labels are acoustic estimates. Gather and Echo need a regular beat, and Drop needs a preceding build. Low display frame rates can miss very short hits. It has no full song analysis, video encoding or separate Projector window yet. It exports stills. Device capture depends on browser and operating system support.

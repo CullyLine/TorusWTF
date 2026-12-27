@@ -1,0 +1,345 @@
+//! Modulation operates on a fresh copy of the saved values every frame.
+//! Camera, particles and winding phases integrate velocity, never time * speed.
+use crate::{
+    analysis::{COUNT, N},
+    look::*,
+    render::Frame,
+    softbody::Choir,
+};
+
+#[derive(Default)]
+struct Envelope {
+    last: Option<Route>,
+    value: f32,
+    high: bool,
+    cooldown: f32,
+}
+
+impl Envelope {
+    fn follow(&mut self, route: Route, x: f32, dt: f32) -> (f32, bool) {
+        if self.last.is_none_or(|r| {
+            r.source != route.source || r.target != route.target || r.curve != route.curve
+        }) {
+            *self = Self::default();
+        }
+        self.last = Some(route);
+        self.cooldown = (self.cooldown - dt).max(0.);
+        let edge = !self.high && x >= route.threshold && self.cooldown == 0.;
+        if x >= route.threshold {
+            self.high = true;
+        }
+        if x < route.threshold * 0.72 {
+            self.high = false;
+        }
+        if edge {
+            self.cooldown = if route.target.event() {
+                route.release
+            } else {
+                0.08
+            };
+        }
+        let target = match route.curve {
+            Curve::Linear => x,
+            Curve::Soft => x.sqrt(),
+            Curve::Sharp => x * x,
+            Curve::Gate => u8::from(self.high) as f32,
+            Curve::Pulse => u8::from(edge) as f32,
+        };
+        let release = route.release.max(0.001);
+        self.value = target.max(self.value * (-dt / release).exp());
+        (self.value * route.depth, edge)
+    }
+}
+
+#[derive(Default)]
+pub struct Engine {
+    pub signals: [f32; COUNT],
+    pub live: Knobs,
+    routes: [Envelope; SLOTS],
+    shot: f32,
+    sequence: u32,
+    spray: f32,
+    camera: f32,
+    motion: f32,
+    background: f32,
+    travel: [f32; 4],
+    choir: Choir,
+}
+
+impl Engine {
+    pub fn clear_audio(&mut self) {
+        self.routes = Default::default();
+        self.signals.fill(0.);
+    }
+
+    fn apply_routes(&mut self, look: &mut Look, dt: f32) {
+        let mut k = look.knobs;
+        for (env, slot) in self.routes.iter_mut().zip(look.routes) {
+            let Some(route) = slot.filter(|r| r.enabled) else {
+                *env = Envelope::default();
+                continue;
+            };
+            let (delta, edge) = env.follow(route, self.signals[route.source], dt);
+            if !route.target.event() {
+                *route.target.knob(&mut k) += delta;
+            } else if edge {
+                // A shuffle never re-selects the current scene. Keep the same
+                // sequence on native and Wasm so a performance is repeatable.
+                self.sequence = self.sequence.wrapping_mul(1664525).wrapping_add(1013904223);
+                let shuffle = |index: usize, count: usize| {
+                    (index + 1 + ((self.sequence >> 8) as usize % (count - 1))) % count
+                };
+                match route.target {
+                    Target::NextScene => look.scene = (look.scene + 1) % SCENES.len(),
+                    Target::PreviousScene => {
+                        look.scene = (look.scene + SCENES.len() - 1) % SCENES.len()
+                    }
+                    Target::RandomScene => look.scene = shuffle(look.scene, SCENES.len()),
+                    Target::RandomPalette => look.palette = shuffle(look.palette, PALETTES.len()),
+                    Target::RandomStyle => {
+                        look.style = 1 + shuffle(look.style.saturating_sub(1), STYLES.len() - 1)
+                    }
+                    Target::NextPalette => look.palette = (look.palette + 1) % PALETTES.len(),
+                    Target::NextStyle => look.style = 1 + look.style % (STYLES.len() - 1),
+                    Target::NextShot => self.shot += 4.25,
+                    _ => unreachable!(),
+                }
+            }
+        }
+        for &target in Target::KNOBS {
+            let v = target.knob(&mut k);
+            *v = v.clamp(target.floor(), target.range().2);
+        }
+        self.live = k;
+    }
+
+    fn camera_pose(&self, mode: usize, k: Knobs, beat: [f32; 4], kick: f32) -> ([f32; 4], f32) {
+        let t = self.camera + self.shot;
+        let (yaw, pitch, bank, dolly) = match mode {
+            1 => (
+                0.16 * (t * 0.28).sin(),
+                0.1 * (t * 0.32).cos(),
+                0.08 * (t * 0.24).sin(),
+                0.035 * (t * 0.3).cos(),
+            ),
+            2 => (
+                0.52 * (t * 0.58).sin(),
+                0.4 * (t * 0.58).cos(),
+                0.23 * t,
+                0.07 * (t * 0.58).sin(),
+            ),
+            3 => (
+                0.22 * (t * 0.51).cos(),
+                0.29 * (t * 0.42).sin(),
+                0.22 * (t * 0.31).cos(),
+                0.25 * (t * 0.85).sin(),
+            ),
+            4 => {
+                // Eased crane, long roll and reverse dolly on different periods.
+                let pan = 0.44 * (t * 0.48).sin() + 0.14 * (t * 0.89).sin();
+                let lift = 0.33 * (t * 0.57).sin() - 0.12 * (t * 0.3).cos();
+                let roll = 0.45 * (t * 0.32).sin() + 0.22 * (t * 0.18).sin();
+                (
+                    pan,
+                    lift,
+                    roll,
+                    0.12 * (t * 0.62).sin() - 0.045 * (t * 0.31).sin(),
+                )
+            }
+            5 => (
+                0.39 * (t * 0.45 + self.travel[2] * 0.36).sin(),
+                0.35 * (t * 0.54 + self.travel[3] * 0.41).sin(),
+                0.2 * (t * 0.6).sin() + self.travel[1] * 0.075,
+                0.09 * (t * 0.79).sin() + 0.04 * beat[3],
+            ),
+            _ => return ([0.; 4], 1.),
+        };
+        let r = k.travel;
+        let impulse = 0.082 * k.recoil * kick;
+        (
+            [
+                yaw * r,
+                pitch * r,
+                (bank + 0.037 * k.recoil * beat[0]) * r,
+                t * r,
+            ],
+            (1. + r * (dolly + impulse)).clamp(0.48, 2.),
+        )
+    }
+
+    pub fn frame(
+        &mut self,
+        look: &mut Look,
+        dt: f32,
+        signals: [f32; COUNT],
+        samples: &[f32; N],
+        bars: &[f32; 36],
+    ) -> Frame {
+        self.signals = signals;
+        self.apply_routes(look, dt);
+        let k = self.live;
+        // Leave headroom at 200% and keep quiet parts distinct from transients.
+        let drive = |x: f32, gain: f32| {
+            let z = x * gain * k.reaction;
+            z / (1. + (z / 1.6).powi(2)).sqrt()
+        };
+        let body = |i: usize| drive(signals[i], k.intensity * 1.12);
+        let hit = |i: usize| drive(signals[i], k.punch * 1.32);
+        let audio = [body(0), body(1), body(2), hit(3)];
+        let beat = [hit(4), hit(5), hit(6), body(7)];
+        let mood = [body(8), hit(9), body(10), body(11)];
+        let elapsed = dt * k.speed;
+        self.motion += elapsed * (1. + 0.43 * audio[1] + 0.72 * beat[2] + 0.55 * mood[1]);
+        self.background += dt * k.background_speed * (1. + 0.58 * beat[3] + 0.17 * audio[0]);
+        self.camera += dt * k.camera_speed;
+        self.spray += dt * k.burst;
+        for (phase, rate) in
+            self.travel
+                .iter_mut()
+                .zip([audio[3] * 7., beat[0] * 6., audio[0], audio[1]])
+        {
+            *phase += elapsed * rate;
+        }
+        let (eye, dolly) = self.camera_pose(look.camera, k, beat, audio[3]);
+        let mut frame = Frame {
+            screen: [0., 0., self.motion, self.background],
+            audio,
+            beat,
+            mood,
+            eye,
+            travel: self.travel,
+            tuning: [k.zoom * dolly, k.twist, k.glow, look.scene as f32],
+            detail: [k.particles, k.wave_height, k.intensity, k.punch],
+            lens: [
+                k.brightness,
+                k.background_light,
+                look.background as f32,
+                look.style as f32,
+            ],
+            fx: [k.amount, k.hue, self.camera, body(12)],
+            accents: [k.defocus, k.flash, k.burst, self.spray],
+            colors: PALETTES[look.palette].1.map(|num| {
+                [
+                    (num >> 16) as f32 / 255.,
+                    ((num >> 8) & 255) as f32 / 255.,
+                    (num & 255) as f32 / 255.,
+                    1.,
+                ]
+            }),
+            bodies: self.choir.step(elapsed, self.motion, audio, beat),
+            ..Frame::default()
+        };
+        for (slot, chunk) in frame
+            .wave
+            .iter_mut()
+            .flatten()
+            .zip(samples.as_chunks::<{ N / 128 }>().0)
+        {
+            let mean = chunk.iter().sum::<f32>() / chunk.len() as f32;
+            *slot = if mean.is_finite() {
+                drive(mean.clamp(-1., 1.), k.intensity)
+            } else {
+                0.
+            };
+        }
+        for (slot, &value) in frame.bars.iter_mut().flatten().zip(bars) {
+            *slot = drive(value, k.intensity);
+        }
+        frame
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn routes_grow_from_zero_and_never_accumulate() {
+        let mut e = Engine::default();
+        let mut look = Look::default();
+        e.signals[6] = 1.;
+        for _ in 0..120 {
+            e.apply_routes(&mut look, 0.016);
+        }
+        assert_eq!(look.knobs.amount, 0.);
+        let peak = look.routes[0].unwrap().depth;
+        assert!(peak > 0.5);
+        assert_eq!(e.live.amount, peak);
+        look.routes[2] = Some(Route::new(6, Target::Amount, -0.25));
+        e.apply_routes(&mut look, 0.016);
+        assert!((e.live.amount - (peak - 0.25)).abs() < 0.001);
+        e.clear_audio();
+        e.apply_routes(&mut look, 0.016);
+        assert_eq!(e.live.amount, 0.);
+    }
+    #[test]
+    fn timed_pulse_fades_while_gate_holds() {
+        for (curve, expected) in [(Curve::Pulse, (-1_f32).exp()), (Curve::Gate, 1.)] {
+            let mut env = Envelope::default();
+            let route = Route {
+                curve,
+                release: 0.5,
+                ..Route::new(0, Target::Particles, 1.)
+            };
+            assert_eq!(env.follow(route, 0.8, 0.01), (1., true));
+            for _ in 0..49 {
+                assert!(!env.follow(route, 0.8, 0.01).1);
+            }
+            assert!((env.follow(route, 0.8, 0.01).0 - expected).abs() < 0.0001);
+            env.follow(route, 0.1, 0.01);
+            assert!(env.follow(route, 0.8, 0.01).1);
+        }
+    }
+    #[test]
+    fn shuffle_commands_choose_a_new_valid_option() {
+        let mut look = Look::default();
+        let mut e = Engine::default();
+        for (i, target) in [
+            Target::RandomScene,
+            Target::RandomPalette,
+            Target::RandomStyle,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            look.routes[i] = Some(Route::new(9, target, 1.));
+        }
+        for _ in 0..100 {
+            let prev = look;
+            e.signals[9] = 1.;
+            e.apply_routes(&mut look, 0.05);
+            assert!(look.scene < SCENES.len() && look.scene != prev.scene);
+            assert!(look.palette < PALETTES.len() && look.palette != prev.palette);
+            assert!(look.style > 0 && look.style < STYLES.len() && look.style != prev.style);
+            e.clear_audio();
+        }
+    }
+    #[test]
+    fn sustained_input_does_not_repeat_events() {
+        let mut e = Engine::default();
+        let mut look = Look::default();
+        look.routes[0] = Some(Route::new(3, Target::NextPalette, 1.));
+        for x in [0., 1., 1., 0.42, 0.6, 0.92, 0.1, 0.7] {
+            e.signals[3] = x;
+            e.apply_routes(&mut look, 0.1);
+        }
+        assert_eq!(look.palette, 2);
+    }
+    #[test]
+    fn response_has_headroom_and_camera_integrates_speed() {
+        let mut e = Engine::default();
+        let mut l = Look::default();
+        let mut run = |level, gain, speed| {
+            l.knobs.reaction = gain;
+            l.knobs.camera_speed = speed;
+            e.frame(&mut l, 0.02, [level; COUNT], &[0.; N], &[0.; 36])
+        };
+        let quiet = run(0.55, 2., 1.);
+        let full = run(1., 2., 1.);
+        assert!(full.audio[0] > quiet.audio[0] + 0.2);
+        assert!(run(1., 1., 1.).audio[3] < full.audio[3]);
+        let low = run(0., 0., 0.5);
+        let high = run(0., 0., 2.);
+        assert!(high.eye[3] - low.eye[3] < 0.075);
+        assert_eq!(low.audio, [0.; 4]);
+    }
+}

@@ -1,6 +1,17 @@
 use serde::{Deserialize, Serialize};
 
-pub const SCENES: [&str; 3] = ["Helix", "Bloom", "Vortex"];
+pub const SCENES: [&str; 10] = [
+    "Helix",
+    "Bloom",
+    "Vortex",
+    "Cosmic Mandala",
+    "Flow Field",
+    "Torus Field",
+    "Volumetric Waveform",
+    "Tunnel",
+    "Lava Choir",
+    "Plasma Globe",
+];
 pub const PALETTES: [(&str, [u32; 3]); 6] = [
     ("Aurora", [0x49f4e4, 0x4485ff, 0xca78ff]),
     ("Ember", [0xffe1a2, 0xff7345, 0xff287a]),
@@ -10,40 +21,182 @@ pub const PALETTES: [(&str, [u32; 3]); 6] = [
     ("Pearl", [0xffffff, 0xc4d6ef, 0x9599b4]),
 ];
 
+pub const STYLES: [&str; 11] = [
+    "None",
+    "Matrix",
+    "Pixel 8",
+    "Cartoon",
+    "Bubble Melt",
+    "Octagram Bloom",
+    "Pyramid Cathedral",
+    "Creation Well",
+    "Sea Glass",
+    "Firefly Hug",
+    "Velvet Aurora",
+];
+pub const BACKGROUNDS: [&str; 5] = ["None", "Nebula", "Starfield", "Aurora", "Glow"];
+pub const CAMERAS: [&str; 6] = ["Still", "Drift", "Orbit", "Dive", "Cinematic", "Flow"];
+pub const SLOTS: usize = 12;
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Curve {
+    Linear,
+    Soft,
+    Sharp,
+    Gate,
+    Pulse,
+}
+impl Curve {
+    pub const ALL: [Self; 5] = [
+        Self::Linear,
+        Self::Soft,
+        Self::Sharp,
+        Self::Gate,
+        Self::Pulse,
+    ];
+}
+
+// A single definition supplies the sidebar, routing menus and persistence limits.
+// The thumb range is deliberately narrower than the numeric editing range.
+macro_rules! controls {
+    ($($id:ident $field:ident $name:literal $default:literal $low:literal $high:literal $limit:literal),+ $(,)?) => {
+        #[derive(Serialize,Deserialize,Debug,Clone,Copy,PartialEq,Eq)]
+        #[serde(rename_all="snake_case")]
+        pub enum Target { $($id),+, NextScene, PreviousScene, RandomScene, NextPalette, RandomPalette, NextStyle, RandomStyle, NextShot }
+        #[derive(Serialize,Deserialize,Debug,Clone,Copy,PartialEq)]
+        #[serde(default)]
+        pub struct Knobs { $(pub $field:f32),+ }
+        impl Default for Knobs {
+            fn default()->Self{ Self {$($field:$default),+} }
+        }
+        impl Target {
+            pub const KNOBS:&[Self]=&[$(Self::$id),+];
+            pub const EVENTS:&[Self]=&[Self::NextScene, Self::PreviousScene, Self::RandomScene, Self::NextPalette, Self::RandomPalette, Self::NextStyle, Self::RandomStyle, Self::NextShot];
+            pub fn name(self)->&'static str {match self { $(Self::$id=>$name,)+
+                Self::NextScene=>"Next scene", Self::PreviousScene=>"Previous scene", Self::RandomScene=>"Random scene", Self::RandomPalette=>"Random palette", Self::RandomStyle=>"Random style",Self::NextPalette=>"Next palette",Self::NextStyle=>"Next style",Self::NextShot=>"Next shot",
+            }}
+            pub fn range(self)->(f32,f32,f32){match self { $(Self::$id=>($low,$high,$limit),)+ _=>(0.,1.,1.) }}
+            pub fn knob(self,k:&mut Knobs)->&mut f32 {match self { $(Self::$id=>&mut k.$field,)+ _=>unreachable!() }}
+        }
+    }
+}
+controls!(
+    Reaction reaction "Reactivity" 1.25 0. 2. 8.,
+    Intensity intensity "Intensity" 1. 0. 1. 4.,
+    Punch punch "Punch" 1. 0. 1. 4.,
+    Speed speed "Speed" 0.87 0. 2. 6.,
+    Zoom zoom "Zoom" 0.86 0.25 1.6 4.,
+    Twist twist "Twist" 0.5 0. 1. 3.,
+    Particles particles "Particles" 1. 0. 2. 5.,
+    WaveHeight wave_height "Wave height" 0.58 0. 1. 3.,
+    Brightness brightness "Brightness" 0.81 0. 1. 3.,
+    Glow glow "Glow" 0.43 0. 1. 3.,
+    Amount amount "Style amount" 0. 0. 1. 2.,
+    BackgroundLight background_light "Background light" 0.56 0. 1. 3.,
+    BackgroundSpeed background_speed "Background speed" 0.8 0. 2. 6.,
+    CameraSpeed camera_speed "Camera speed" 0.62 0. 2. 8.,
+    Travel travel "Camera range" 0.84 0. 1. 2.,
+    Recoil recoil "Kick motion" 0.5 0. 1. 3.,
+    Defocus defocus "Focus blur" 0. 0. 1. 2.,
+    Flash flash "Flash" 0. 0. 1. 2.,
+    Burst burst "Emitter burst" 0. 0. 1. 4.,
+    Hue hue "Hue shift" 0. 0. 1. 4.,
+);
+impl Target {
+    pub fn floor(self) -> f32 {
+        if self == Self::Zoom {
+            0.08
+        } else {
+            0.
+        }
+    }
+    pub fn event(self) -> bool {
+        Self::EVENTS.contains(&self)
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub struct Route {
+    pub enabled: bool,
+    pub source: usize,
+    pub target: Target,
+    pub depth: f32,
+    pub curve: Curve,
+    pub threshold: f32,
+    pub release: f32,
+}
+impl Route {
+    pub fn new(source: usize, target: Target, depth: f32) -> Self {
+        Self {
+            enabled: true,
+            source,
+            target,
+            depth,
+            curve: Curve::Linear,
+            threshold: 0.48,
+            release: 0.22,
+        }
+    }
+    fn valid(self) -> bool {
+        self.source < crate::analysis::COUNT
+            && (-8.0..=8.).contains(&self.depth)
+            && (0.01..=1.).contains(&self.threshold)
+            && (0.0..=10.).contains(&self.release)
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 pub struct Look {
     pub scene: usize,
     pub palette: usize,
-    pub reaction: f32,
-    pub speed: f32,
-    pub zoom: f32,
-    pub twist: f32,
-    pub glow: f32,
+    #[serde(default)]
+    pub style: usize,
+    #[serde(default)]
+    pub background: usize,
+    #[serde(default)]
+    pub camera: usize,
+    #[serde(default)]
+    pub routes: [Option<Route>; SLOTS],
+    #[serde(flatten)]
+    pub knobs: Knobs,
 }
 
 impl Default for Look {
     fn default() -> Self {
+        let mut routes = [None; SLOTS];
+        routes[0] = Some(Route {
+            curve: Curve::Sharp,
+            release: 0.115,
+            ..Route::new(6, Target::Amount, 0.74)
+        });
+        routes[1] = Some(Route {
+            release: 0.65,
+            ..Route::new(7, Target::CameraSpeed, 1.35)
+        });
         Self {
-            scene: 0,
+            scene: 3,
             palette: 0,
-            reaction: 1.0,
-            speed: 1.0,
-            zoom: 1.0,
-            twist: 0.5,
-            glow: 0.55,
+            style: 5,
+            background: 1,
+            camera: 4,
+            routes,
+            knobs: Knobs::default(),
         }
     }
 }
 
 impl Look {
     fn valid(&self) -> bool {
+        let mut values = self.knobs;
         self.scene < SCENES.len()
             && self.palette < PALETTES.len()
-            && (0.0..=2.0).contains(&self.reaction)
-            && (0.0..=2.0).contains(&self.speed)
-            && (0.65..=1.6).contains(&self.zoom)
-            && (0.0..=1.0).contains(&self.twist)
-            && (0.0..=1.0).contains(&self.glow)
+            && self.style < STYLES.len()
+            && self.background < BACKGROUNDS.len()
+            && self.camera < CAMERAS.len()
+            && self.routes.iter().flatten().all(|r| r.valid())
+            && Target::KNOBS
+                .iter()
+                .all(|k| (k.floor()..=k.range().2).contains(k.knob(&mut values)))
     }
 }
 
@@ -105,51 +258,34 @@ mod storage {
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn round_trip_preserves_defaults_and_limits() {
-        let look = Look {
-            scene: SCENES.len() - 1,
-            palette: PALETTES.len() - 1,
-            reaction: 0.0,
-            speed: 2.0,
-            zoom: 0.65,
-            twist: 1.0,
-            glow: 0.0,
-        };
-        for value in [Look::default(), look, Look { zoom: 1.6, ..look }] {
-            let text = serde_json::to_string(&value).unwrap();
-            assert_eq!(decode(&text), Some(value));
-        }
+    fn saved_looks_preserve_routes_and_overrides() {
+        let mut look = Look::default();
+        look.knobs.reaction = 3.85;
+        look.routes[5] = Some(Route::new(21, Target::Hue, -1.5));
+        assert_eq!(decode(&serde_json::to_string(&look).unwrap()), Some(look));
+        let first=decode(r#"{"scene":1,"palette":2,"reaction":1.3,"speed":2.0,"zoom":0.65,"twist":0.2,"glow":0.55}"#).unwrap();
+        assert_eq!(first.knobs.reaction, 1.3);
+        assert_eq!(first.knobs.zoom, 0.65);
+        assert_eq!(first.scene, 1);
+        assert!(first.routes.iter().all(Option::is_none));
     }
-
     #[test]
-    fn rejects_corrupt_or_out_of_bounds_looks() {
-        assert_eq!(decode("not json"), None);
-        assert_eq!(decode("{}"), None);
-        let base = Look::default();
-        for value in [
-            Look { scene: 3, ..base },
-            Look { palette: 6, ..base },
-            Look {
-                reaction: -0.1,
-                ..base
-            },
-            Look { speed: 2.1, ..base },
-            Look { zoom: 0.64, ..base },
-            Look { zoom: 1.61, ..base },
-            Look {
-                twist: -0.1,
-                ..base
-            },
-            Look { glow: 1.1, ..base },
+    fn rejects_invalid_data() {
+        for data in [
+            "not json",
+            "{}",
+            r#"{"scene":10,"palette":0}"#,
+            r#"{"scene":0,"palette":6}"#,
+            r#"{"scene":0,"palette":0,"zoom":0.0}"#,
         ] {
-            assert_eq!(decode(&serde_json::to_string(&value).unwrap()), None);
+            assert!(decode(data).is_none());
         }
-        assert!(!Look {
-            speed: f32::NAN,
-            ..base
-        }
-        .valid());
+        let mut look = Look::default();
+        look.routes[2] = Some(Route::new(crate::analysis::COUNT, Target::Zoom, 1.));
+        assert!(!look.valid());
+        look.routes[2] = None;
+        look.knobs.reaction = f32::NAN;
+        assert!(!look.valid());
     }
 }

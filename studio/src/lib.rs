@@ -1,5 +1,6 @@
 mod analysis;
 mod audio;
+mod engine;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "native_audio.rs"]
 mod host;
@@ -9,6 +10,7 @@ mod host;
 mod look;
 mod render;
 mod snapshot;
+mod softbody;
 mod ui;
 use audio::{Command, Source, Status};
 use eframe::egui::{self, *};
@@ -23,7 +25,9 @@ pub struct Studio {
     volume: f32,
     unmuted_volume: f32,
     clock: f32,
-    motion: f32,
+    engine: engine::Engine,
+    tab: usize,
+    editing_route: usize,
     focus: bool,
     panel: bool,
     last_compact: Option<bool>,
@@ -49,7 +53,9 @@ impl Studio {
             volume: 0.65,
             unmuted_volume: 0.65,
             clock: 0.,
-            motion: 0.,
+            engine: Default::default(),
+            tab: 0,
+            editing_route: 0,
             focus: false,
             panel: false,
             last_compact: None,
@@ -62,6 +68,7 @@ impl Studio {
     fn act(&mut self, cmd: Command) {
         if !matches!(cmd, Command::Volume(_) | Command::Toggle) {
             self.analyser.reset();
+            self.engine.clear_audio();
         }
         self.audio.act(cmd);
     }
@@ -109,29 +116,31 @@ impl eframe::App for Studio {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.1);
         self.clock += dt;
-        if ctx.input(|i| i.key_pressed(Key::Space)) {
-            self.play();
-        }
-        if ctx.input(|i| i.key_pressed(Key::H)) {
-            self.focus = !self.focus;
-        }
-        if ctx.input(|i| i.key_pressed(Key::F)) {
-            self.toggle_fullscreen(ctx);
-        }
-        if ctx.input(|i| i.key_pressed(Key::S)) {
-            self.capture(ctx);
-        }
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            if self.fullscreen {
+        if !ctx.wants_keyboard_input() {
+            if ctx.input(|i| i.key_pressed(Key::Space)) {
+                self.play();
+            }
+            if ctx.input(|i| i.key_pressed(Key::H)) {
+                self.focus = !self.focus;
+            }
+            if ctx.input(|i| i.key_pressed(Key::F)) {
                 self.toggle_fullscreen(ctx);
             }
-            self.focus = false;
-        }
-        if ctx.input(|i| i.key_pressed(Key::ArrowRight)) {
-            self.look.scene = (self.look.scene + 1) % 3;
-        }
-        if ctx.input(|i| i.key_pressed(Key::ArrowLeft)) {
-            self.look.scene = (self.look.scene + 2) % 3;
+            if ctx.input(|i| i.key_pressed(Key::S)) {
+                self.capture(ctx);
+            }
+            if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                if self.fullscreen {
+                    self.toggle_fullscreen(ctx);
+                }
+                self.focus = false;
+            }
+            if ctx.input(|i| i.key_pressed(Key::ArrowRight)) {
+                self.look.scene = (self.look.scene + 1) % look::SCENES.len();
+            }
+            if ctx.input(|i| i.key_pressed(Key::ArrowLeft)) {
+                self.look.scene = (self.look.scene + look::SCENES.len() - 1) % look::SCENES.len();
+            }
         }
         if let Some(t) = self.capture {
             if let Some(img) = ctx.input(|i| {
@@ -151,21 +160,29 @@ impl eframe::App for Studio {
         }
         let mut samples = [0.; analysis::N];
         let status = self.audio.poll(&mut samples);
-        if status.source != self.state.source || (status.position - self.state.position).abs() > 0.5
+        if status.playing != self.state.playing
+            || status.source != self.state.source
+            || (status.position - self.state.position).abs() > 0.5
         {
             self.analyser.reset();
+            self.engine.clear_audio();
         }
         if !status.playing {
             samples.fill(0.);
         }
         self.state = status;
-        let a = self.analyser.process(&samples, self.state.rate, dt);
-        let signal = a.map(|v| (v * self.look.reaction).clamp(0., 1.));
-        self.motion += dt * self.look.speed * (1.0 + signal[1] * 0.65 + signal[3] * 0.9);
+        let signals = if self.state.playing {
+            self.analyser.process(&samples, self.state.rate, dt)
+        } else {
+            [0.; analysis::COUNT]
+        };
+        let params = self
+            .engine
+            .frame(&mut self.look, dt, signals, &samples, &self.analyser.bars);
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(ui::BG))
             .show(ctx, |ui| {
-                self.draw(ui, signal);
+                self.draw(ui, params);
             });
         ctx.request_repaint();
     }

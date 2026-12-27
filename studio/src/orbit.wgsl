@@ -1,30 +1,3 @@
-struct Globals {
-    screen: vec4f,
-    audio: vec4f,
-    tuning: vec4f,
-    low: vec4f,
-    mid: vec4f,
-    high: vec4f,
-};
-@group(0) @binding(0) var<uniform> g: Globals;
-
-struct Vertex {
-    @builtin(position) position: vec4f,
-    @location(0) xy: vec2f,
-};
-
-@vertex
-fn vs_main(@builtin(vertex_index) id: u32) -> Vertex {
-    let corner = vec2f(f32((id << 1u) & 2u), f32(id & 2u));
-    let ndc = corner * 2.0 - vec2f(1.0);
-    return Vertex(vec4f(ndc, 0.0, 1.0), ndc * vec2f(1.0, -1.0));
-}
-
-fn palette(u: f32) -> vec3f {
-    let c = mix(mix(g.low.rgb, g.mid.rgb, min(2.0 * u, 1.0)), g.high.rgb, max(0.0, 2.0 * u - 1.0));
-    return c * c * c;
-}
-
 fn dust(p: vec2f, t: f32, px: f32) -> f32 {
     var h = fract(floor(p).xyx * vec3f(0.1031, 0.11369, 0.13787));
     h += vec3f(dot(h, h.yzx + vec3f(17.71)));
@@ -64,7 +37,10 @@ fn field(p: vec2f, px: f32, t: f32) -> vec3f {
         spine = 0.511 + 0.082 * cos(2.0 * a + t * 0.22);
         ds = -0.164 * sin(2.0 * a + t * 0.22);
     }
-    spine += 0.051 * bass + 0.044 * kick;
+    spine += 0.085 * bass + 0.096 * kick - 0.09 * g.mood.x;
+    let tremor = 4.0*a - t + g.travel.w;
+    spine += 0.073 * g.beat.x * sin(tremor);
+    ds += 0.292 * g.beat.x * cos(tremor);
     let hue = 2.0 * a + 0.8 * sin(3.0 * a - 0.2 * t) + 1.0 + t * 0.18;
     let fog = exp(-15.0 * (r - spine) * (r - spine));
     var light = palette(0.5 + 0.5 * sin(hue)) * (0.021 * glow * fog);
@@ -89,8 +65,8 @@ fn field(p: vec2f, px: f32, t: f32) -> vec3f {
             width = 0.21 + 0.024 * sin(3.0 * a + t * 0.44 + n);
             dw = 0.072 * cos(3.0 * a + t * 0.44 + n);
         }
-        width += 0.034 * bass;
-        beta += 0.44 * body * direction;
+        width += 0.057 * bass + 0.048 * g.mood.z;
+        beta += (0.86 * body + g.travel.x * 0.35 + g.travel.y * 0.22) * direction;
         let bend = a * 3.0 + t * 0.46 + n * 1.23;
         let spread = select(select(0.41, 0.82, main), 0.58, vortex) * (0.78 + 0.22 * twist);
         let tint = palette(0.5 + 0.5 * sin(hue + n * 0.62));
@@ -129,27 +105,8 @@ fn field(p: vec2f, px: f32, t: f32) -> vec3f {
             glints += (1.22 * star + 6.0 * star * star) * size * size * size;
         }
         light += (tint + vec3f(0.012)) * (pulse * dot(threads, vec4f(1.0)));
-        light += (vec3f(0.44) + 0.56 * tint) * ((0.76 + 2.5 * air) * dot(glints, vec4f(1.0)));
+        light += (vec3f(0.44) + 0.56 * tint) * (g.detail.x * (0.76 + 2.5 * air + 3.0 * g.beat.y) * dot(glints, vec4f(1.0)));
     }
     let fade = smoothstep(0.03, 0.24, r) * (1.0 - smoothstep(1.0, 1.24, r));
     return light * (fade * fade * (1.0 + 0.6 * kick));
-}
-
-@fragment
-fn fs_main(v: Vertex) -> @location(0) vec4f {
-    let size = max(1.0, min(g.screen.x, g.screen.y));
-    let xy = v.xy * g.screen.xy / size;
-    let px = 2.0 / size;
-    let t = g.screen.z;
-    let roll = -0.30 - 0.14 * sin(t * 0.25);
-    let axis = vec2f(cos(roll), sin(roll));
-    var tilt = 0.81 + 0.08 * sin(t * 0.3);
-    if g.tuning.w > 0.5 { tilt = select(0.98, 0.69, g.tuning.w > 1.5); }
-    let p = vec2f(dot(xy, axis), dot(xy, vec2f(-axis.y, axis.x)) / tilt);
-    let zoom = max(0.01, g.tuning.x);
-    let light = field(p / zoom, px / zoom, t);
-    let tone = sqrt(vec3f(1.0) - exp(-light));
-    let stars = dust(xy * 23.0, g.screen.w, px * 23.0) + 0.42 * dust(xy * 63.0, g.screen.w, px * 63.0);
-    let base = vec3f(0.015, 0.023, 0.047) + vec3f(0.47, 0.63, 0.84) * stars;
-    return vec4f(base + tone * 0.972, 1.0);
 }

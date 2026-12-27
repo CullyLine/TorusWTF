@@ -1,4 +1,5 @@
 use super::*;
+mod panel;
 use crate::look::{PALETTES, SCENES};
 use std::f32::consts::TAU;
 
@@ -259,7 +260,7 @@ fn glyph(ui: &Ui, o: Pos2, kind: usize, r: f32, c: Color32) {
 }
 
 impl Studio {
-    pub(super) fn draw(&mut self, ui: &mut Ui, signal: [f32; 4]) {
+    pub(super) fn draw(&mut self, ui: &mut Ui, mut params: render::Frame) {
         let bounds = ui.max_rect();
         let (w, h) = (bounds.width(), bounds.height());
         let compact = w < 740.;
@@ -270,7 +271,7 @@ impl Studio {
         }
         let clean = self.focus || self.capture.is_some();
         let sidebar = if self.panel && !clean {
-            w.min(286.)
+            w.min(328.)
         } else {
             0.
         };
@@ -284,25 +285,8 @@ impl Studio {
         );
         let ppp = ui.ctx().pixels_per_point();
         let l = self.look;
-        let params = render::Frame {
-            screen: [
-                stage.width() * ppp,
-                stage.height() * ppp,
-                self.motion,
-                self.clock,
-            ],
-            audio: signal,
-            tuning: [l.zoom, l.twist, l.glow, l.scene as f32],
-            colors: PALETTES[l.palette].1.map(|num| {
-                let c = rgb(num);
-                [
-                    c.r() as f32 / 255.,
-                    c.g() as f32 / 255.,
-                    c.b() as f32 / 255.,
-                    1.,
-                ]
-            }),
-        };
+        params.screen[0] = stage.width() * ppp;
+        params.screen[1] = stage.height() * ppp;
         ui.painter()
             .add(eframe::egui_wgpu::Callback::new_paint_callback(
                 stage, params,
@@ -325,14 +309,7 @@ impl Studio {
             ui.painter()
                 .vline(area.left(), area.y_range(), Stroke::new(1.0_f32, LINE));
             let mut inner = ui.new_child(UiBuilder::new().max_rect(area));
-            ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(&mut inner, |ui| {
-                    let origin = ui.cursor().min;
-                    let height = stage.height().clamp(510., 690.);
-                    ui.set_min_size(vec2(sidebar - 10., height));
-                    self.controls(ui, origin, sidebar, height);
-                });
+            self.controls(&mut inner, area);
         }
         if !compact || !self.panel {
             let y = stage.bottom() - 30.;
@@ -341,7 +318,7 @@ impl Studio {
                 ui,
                 o,
                 Align2::LEFT_CENTER,
-                &format!("0{}  /  03", self.look.scene + 1),
+                &format!("{:02}  /  {:02}", self.look.scene + 1, SCENES.len()),
                 12.,
                 ICE,
             );
@@ -457,153 +434,6 @@ impl Studio {
             right -= width + 8.;
         }
         ui.painter().hline(0.0..=w, 63., Stroke::new(1.0_f32, LINE));
-    }
-
-    fn controls(&mut self, ui: &Ui, start: Pos2, width: f32, height: f32) {
-        let x = start.x + 20.;
-        let len = width - 40.;
-        let end = x + len;
-        let mut y = start.y + 27.;
-        let shades = PALETTES[self.look.palette].1.map(rgb);
-        mono(ui, pos2(x, y), Align2::LEFT_CENTER, "SCENE", 12., DIM);
-        let rr = rect(end - 53., y - 12., 54., 24.);
-        let res = press(ui, rr, "Reset all settings");
-        label(
-            ui,
-            rr.right_center(),
-            Align2::RIGHT_CENTER,
-            "Reset",
-            13.,
-            if res.hovered() { HI } else { DIM },
-        );
-        if res.clicked() {
-            self.look = Look::default();
-        }
-        y += 22.;
-        let cell = (len - 16.) / 3.;
-        for (i, title) in SCENES.iter().enumerate() {
-            let r = rect(x + i as f32 * (cell + 8.), y, cell, 78.);
-            let res = press(ui, r, title);
-            if res.clicked() {
-                self.look.scene = i;
-            }
-            let active = self.look.scene == i;
-            ui.painter().rect_filled(
-                r,
-                8,
-                if active {
-                    DARK
-                } else if res.hovered() {
-                    LINE
-                } else {
-                    HUD
-                },
-            );
-            outline(ui, r, if active { ICE } else { LINE });
-            glyph(ui, pos2(r.center().x, y + 27.), i, 18., shades[i]);
-            label(
-                ui,
-                pos2(r.center().x, y + 60.),
-                Align2::CENTER_CENTER,
-                title,
-                13.,
-                if active { ICE } else { HI },
-            );
-        }
-        y += 105.;
-        mono(ui, pos2(x, y), Align2::LEFT_CENTER, "PALETTE", 12., DIM);
-        label(
-            ui,
-            pos2(end, y),
-            Align2::RIGHT_CENTER,
-            PALETTES[self.look.palette].0,
-            13.,
-            HI,
-        );
-        y += 19.;
-        let cw = (len - 5. * 8.) / 6.;
-        for (i, (name, colors)) in PALETTES.iter().enumerate() {
-            let r = rect(x + (cw + 8.) * i as f32, y, cw, 29.);
-            let res = press(ui, r, name);
-            if res.clicked() {
-                self.look.palette = i;
-            }
-            if self.look.palette == i || res.hovered() {
-                outline(ui, r, if self.look.palette == i { HI } else { DIM });
-            }
-            let part = r.shrink(4.);
-            let gradient = colors.map(rgb);
-            let mut mesh = Mesh::default();
-            for (idx, color) in gradient.into_iter().enumerate() {
-                let p = part.left() + (idx as f32) * part.width() * 0.5;
-                mesh.colored_vertex(pos2(p, part.top()), color);
-                mesh.colored_vertex(pos2(p, part.bottom()), color);
-            }
-            mesh.indices = vec![0, 1, 2, 1, 2, 3, 2, 3, 4, 3, 4, 5];
-            ui.painter().add(Shape::mesh(mesh));
-            res.on_hover_text(*name);
-        }
-        y += 52.;
-        ui.painter().hline(x..=end, y, Stroke::new(1.0_f32, LINE));
-        y += 28.;
-        let step = (height - 326.) / 5.;
-        let l = &mut self.look;
-        for (name, v, min, max) in [
-            ("Reactivity", &mut l.reaction, 0., 2.),
-            ("Speed", &mut l.speed, 0., 2.),
-            ("Zoom", &mut l.zoom, 0.65, 1.6),
-            ("Twist", &mut l.twist, 0., 1.),
-            ("Glow", &mut l.glow, 0., 1.),
-        ] {
-            label(ui, pos2(x, y), Align2::LEFT_CENTER, name, 14., HI);
-            let value = if matches!(name, "Speed" | "Zoom") {
-                format!("{v:.2}x")
-            } else {
-                format!("{:.0}%", *v * 100.)
-            };
-            mono(ui, pos2(end, y), Align2::RIGHT_CENTER, &value, 12., DIM);
-            if let Some(t) = track(
-                ui,
-                rect(x + 3., y + 7., len - 6., 21.),
-                name,
-                (*v - min) / (max - min),
-                ICE,
-            ) {
-                *v = min + (max - min) * t;
-            }
-            y += step;
-        }
-        let bottom = start.y + height - 57.;
-        let saved = self.favorite == Some(self.look);
-        if button(
-            ui,
-            rect(x, bottom, len * 0.58, 37.),
-            "Save on this device",
-            "Save",
-            if saved { "Saved" } else { "Save look" },
-            saved,
-        ) {
-            if look::save(&self.look).is_some() {
-                self.favorite = Some(self.look);
-                self.notify("Look saved on this device");
-            } else {
-                self.notify("Local storage unavailable");
-            }
-        }
-        if button(
-            ui,
-            rect(x + len * 0.58 + 8., bottom, len * 0.42 - 8., 37.),
-            "Restore saved look",
-            "",
-            "Restore",
-            false,
-        ) {
-            if let Some(l) = self.favorite {
-                self.look = l;
-            } else {
-                self.notify("Save a look first");
-            }
-        }
     }
 
     fn player(&mut self, ui: &Ui, w: f32, y: f32) {
