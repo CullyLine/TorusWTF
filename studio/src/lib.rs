@@ -1,0 +1,186 @@
+mod analysis;
+mod audio;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "native_audio.rs"]
+mod host;
+#[cfg(target_arch = "wasm32")]
+#[path = "web_audio.rs"]
+mod host;
+mod look;
+mod render;
+mod snapshot;
+mod ui;
+use audio::{Command, Source, Status};
+use eframe::egui::{self, *};
+use look::Look;
+
+pub struct Studio {
+    audio: host::Audio,
+    state: Status,
+    analyser: analysis::Analysis,
+    look: Look,
+    favorite: Option<Look>,
+    volume: f32,
+    clock: f32,
+    motion: f32,
+    focus: bool,
+    panel: bool,
+    capture: Option<f32>,
+    notice: Option<(String, f32)>,
+    fullscreen: bool,
+}
+
+impl Studio {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        render::setup(
+            cc.wgpu_render_state
+                .as_ref()
+                .expect("GPU renderer is required"),
+        );
+        let favorite = look::load();
+        let width = cc.egui_ctx.screen_rect().width();
+        Self {
+            audio: host::Audio::new(),
+            state: Status::default(),
+            analyser: analysis::Analysis::new(),
+            look: favorite.unwrap_or_default(),
+            favorite,
+            volume: 0.65,
+            clock: 0.,
+            motion: 0.,
+            focus: false,
+            panel: width >= 740.,
+            capture: None,
+            notice: None,
+            fullscreen: false,
+        }
+    }
+
+    fn act(&mut self, cmd: Command) {
+        if !matches!(cmd, Command::Volume(_) | Command::Toggle) {
+            self.analyser.reset();
+        }
+        self.audio.act(cmd);
+    }
+
+    fn play(&mut self) {
+        self.act(match self.state.source {
+            Source::None => Command::Demo,
+            Source::File | Source::Demo => Command::Toggle,
+            _ => Command::Stop,
+        });
+    }
+
+    fn notify(&mut self, msg: impl Into<String>) {
+        self.notice = Some((msg.into(), self.clock + 3.5));
+    }
+    fn capture(&mut self, ctx: &Context) {
+        if self.capture.is_none() {
+            self.capture = Some(self.clock);
+            ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
+        }
+    }
+
+    fn toggle_fullscreen(&mut self, ctx: &Context) {
+        self.fullscreen = !self.fullscreen;
+        self.focus = self.fullscreen;
+        #[cfg(not(target_arch = "wasm32"))]
+        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(self.fullscreen));
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = ctx;
+            if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+                if self.fullscreen {
+                    if let Some(el) = doc.document_element() {
+                        let _ = el.request_fullscreen();
+                    }
+                } else if doc.fullscreen_element().is_some() {
+                    doc.exit_fullscreen();
+                }
+            }
+        }
+    }
+}
+
+impl eframe::App for Studio {
+    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.1);
+        self.clock += dt;
+        if ctx.input(|i| i.key_pressed(Key::Space)) {
+            self.play();
+        }
+        if ctx.input(|i| i.key_pressed(Key::H)) {
+            self.focus = !self.focus;
+        }
+        if ctx.input(|i| i.key_pressed(Key::F)) {
+            self.toggle_fullscreen(ctx);
+        }
+        if ctx.input(|i| i.key_pressed(Key::S)) {
+            self.capture(ctx);
+        }
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            if self.fullscreen {
+                self.toggle_fullscreen(ctx);
+            }
+            self.focus = false;
+        }
+        if ctx.input(|i| i.key_pressed(Key::ArrowRight)) {
+            self.look.scene = (self.look.scene + 1) % 3;
+        }
+        if ctx.input(|i| i.key_pressed(Key::ArrowLeft)) {
+            self.look.scene = (self.look.scene + 2) % 3;
+        }
+        if let Some(t) = self.capture {
+            if let Some(img) = ctx.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    Event::Screenshot { image, .. } => Some(image.clone()),
+                    _ => None,
+                })
+            }) {
+                self.capture = None;
+                if let Err(msg) = snapshot::save(&img) {
+                    self.notify(msg);
+                }
+            } else if self.clock - t > 5. {
+                self.capture = None;
+                self.notify("Snapshot unavailable on this device");
+            }
+        }
+        let mut samples = [0.; analysis::N];
+        let status = self.audio.poll(&mut samples);
+        if status.source != self.state.source || (status.position - self.state.position).abs() > 0.5
+        {
+            self.analyser.reset();
+        }
+        if !status.playing {
+            samples.fill(0.);
+        }
+        self.state = status;
+        let a = self.analyser.process(&samples, self.state.rate, dt);
+        let signal = a.map(|v| (v * self.look.reaction).clamp(0., 1.));
+        self.motion += dt * self.look.speed * (1.0 + signal[1] * 0.65 + signal[3] * 0.9);
+        egui::CentralPanel::default()
+            .frame(Frame::NONE.fill(ui::BG))
+            .show(ctx, |ui| {
+                self.draw(ui, signal);
+            });
+        ctx.request_repaint();
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub async fn start(canvas: web_sys::HtmlCanvasElement) -> Result<(), wasm_bindgen::JsValue> {
+    console_error_panic_hook::set_once();
+    let runner = eframe::WebRunner::new();
+    runner
+        .start(
+            canvas,
+            eframe::WebOptions::default(),
+            Box::new(|cc| Ok(Box::new(Studio::new(cc)))),
+        )
+        .await?;
+    // The page owns this single runner for its entire lifetime.
+    std::mem::forget(runner);
+    Ok(())
+}

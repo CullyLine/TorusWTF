@@ -1,0 +1,56 @@
+[package]
+name = "torus-studio"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "torus"
+path = "src/main.rs"
+
+[dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+eframe = { version = "0.31.1", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland", "accesskit"] }
+rustfft = "6.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+png = "0.17"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+cpal = "0.15.3"
+symphonia = { version = "0.5.4", features = ["all"] }
+rfd = "0.15"
+directories = "6"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.114"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+console_error_panic_hook = "0.1"
+web-sys = { version = "0.3", features = [
+    "Window", "Document", "Element", "Event", "EventTarget", "HtmlElement",
+    "HtmlInputElement", "HtmlCanvasElement", "HtmlAnchorElement", "Storage", "BlobPropertyBag",
+    "FileList", "File", "Blob", "Url", "Navigator", "MediaDevices", "MediaStreamConstraints",
+    "DisplayMediaStreamConstraints", "MediaStream", "MediaStreamTrack", "AudioContext",
+    "AudioContextState", "BaseAudioContext", "AudioNode", "AudioDestinationNode",
+    "MediaElementAudioSourceNode", "MediaStreamAudioSourceNode", "AnalyserNode", "GainNode",
+    "AudioParam", "ChannelSplitterNode", "HtmlAudioElement", "HtmlMediaElement", "MediaError",
+] }
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = true
+opt-level = 2
+
+[profile.web]
+inherits = "release"
+opt-level = "s"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+naga = { version = "24", features = ["wgsl-in"] }
