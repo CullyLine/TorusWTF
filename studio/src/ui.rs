@@ -263,6 +263,11 @@ impl Studio {
         let bounds = ui.max_rect();
         let (w, h) = (bounds.width(), bounds.height());
         let compact = w < 740.;
+        // Creation can happen before the host knows the actual canvas size.
+        if self.last_compact != Some(compact) {
+            self.panel = !compact;
+            self.last_compact = Some(compact);
+        }
         let clean = self.focus || self.capture.is_some();
         let sidebar = if self.panel && !clean {
             w.min(286.)
@@ -348,7 +353,7 @@ impl Studio {
                 15.,
                 HI,
             );
-            if stage.width() > 400. {
+            if stage.width() > 264. {
                 let b = rect(stage.right() - 52., y - 17., 34., 34.);
                 if button(ui, b, "Full screen  •  F", "Full", "", false) {
                     self.toggle_fullscreen(ui.ctx());
@@ -657,6 +662,16 @@ impl Studio {
         }
         let left = limit + 90.;
         let right = if w > 640. && !live { w - 184. } else { w - 28. };
+        if !live && !demo && w > 850. {
+            // Meter the analyzed signal before the output gain, even when muted.
+            for (i, &energy) in self.analyser.bars.iter().enumerate() {
+                let x = w * 0.40 + (i as f32 - 17.5) * 4.;
+                let height = 2.0 + energy * 22.0;
+                let color = if energy < 0.03 { LINE } else { ICE };
+                ui.painter()
+                    .rect_filled(rect(x, 32. - height * 0.5, 2., height), 1, color);
+            }
+        }
         if live || demo {
             let space = (right - left).min(340.);
             let dx = space / 36.;
@@ -703,7 +718,11 @@ impl Studio {
             let v = if self.volume > 0. { "Volume" } else { "Mute" };
             symbol(ui, vr.center(), v, DIM);
             let change = if press(ui, vr, "Toggle mute").clicked() {
-                Some(if self.volume > 0. { 0. } else { 0.65 })
+                Some(if self.volume > 0. {
+                    0.
+                } else {
+                    self.unmuted_volume
+                })
             } else {
                 track(
                     ui,
@@ -714,6 +733,9 @@ impl Studio {
                 )
             };
             if let Some(vol) = change {
+                if vol > 0. {
+                    self.unmuted_volume = vol;
+                }
                 self.volume = vol;
                 self.act(Command::Volume(vol));
             }

@@ -21,10 +21,12 @@ pub struct Studio {
     look: Look,
     favorite: Option<Look>,
     volume: f32,
+    unmuted_volume: f32,
     clock: f32,
     motion: f32,
     focus: bool,
     panel: bool,
+    last_compact: Option<bool>,
     capture: Option<f32>,
     notice: Option<(String, f32)>,
     fullscreen: bool,
@@ -38,7 +40,6 @@ impl Studio {
                 .expect("GPU renderer is required"),
         );
         let favorite = look::load();
-        let width = cc.egui_ctx.screen_rect().width();
         Self {
             audio: host::Audio::new(),
             state: Status::default(),
@@ -46,10 +47,12 @@ impl Studio {
             look: favorite.unwrap_or_default(),
             favorite,
             volume: 0.65,
+            unmuted_volume: 0.65,
             clock: 0.,
             motion: 0.,
             focus: false,
-            panel: width >= 740.,
+            panel: false,
+            last_compact: None,
             capture: None,
             notice: None,
             fullscreen: false,
