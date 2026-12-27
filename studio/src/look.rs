@@ -1,3 +1,4 @@
+use crate::layers::{self, Layer};
 use serde::{Deserialize, Serialize};
 
 pub const SCENES: [&str; 10] = [
@@ -64,7 +65,7 @@ macro_rules! controls {
     ($($id:ident $field:ident $name:literal $default:literal $low:literal $high:literal $limit:literal),+ $(,)?) => {
         #[derive(Serialize,Deserialize,Debug,Clone,Copy,PartialEq,Eq)]
         #[serde(rename_all="snake_case")]
-        pub enum Target { $($id),+, NextScene, PreviousScene, RandomScene, NextPalette, RandomPalette, NextStyle, RandomStyle, NextShot, FlyThrough, SplitChoir }
+        pub enum Target { $($id),+, MandalaLayer, ChoirLayer, NextScene, PreviousScene, RandomScene, NextPalette, RandomPalette, NextStyle, RandomStyle, NextShot, FlyThrough, SplitChoir }
         #[derive(Serialize,Deserialize,Debug,Clone,Copy,PartialEq)]
         #[serde(default)]
         pub struct Knobs { $(pub $field:f32),+ }
@@ -75,6 +76,7 @@ macro_rules! controls {
             pub const KNOBS:&[Self]=&[$(Self::$id),+];
             pub const EVENTS:&[Self]=&[Self::NextScene, Self::PreviousScene, Self::RandomScene, Self::NextPalette, Self::RandomPalette, Self::NextStyle, Self::RandomStyle, Self::NextShot, Self::FlyThrough, Self::SplitChoir];
             pub fn name(self)->&'static str {match self { $(Self::$id=>$name,)+
+                Self::MandalaLayer=>"Mandala layer", Self::ChoirLayer=>"Choir layer",
                 Self::NextScene=>"Next scene", Self::PreviousScene=>"Previous scene", Self::RandomScene=>"Random scene", Self::RandomPalette=>"Random palette", Self::RandomStyle=>"Random style",Self::NextPalette=>"Next palette",Self::NextStyle=>"Next style",Self::NextShot=>"Next shot", Self::FlyThrough=>"Fly through", Self::SplitChoir=>"Split choir",
             }}
             pub fn range(self)->(f32,f32,f32){match self { $(Self::$id=>($low,$high,$limit),)+ _=>(0.,1.,1.) }}
@@ -112,6 +114,13 @@ controls!(
     Hue hue "Hue shift" 0. 0. 1. 4.,
 );
 impl Target {
+    pub fn layer_names(self) -> Option<&'static [&'static str; layers::COUNT]> {
+        match self {
+            Self::MandalaLayer => Some(&layers::FLOWER_NAMES),
+            Self::ChoirLayer => Some(&layers::LAVA_NAMES),
+            _ => None,
+        }
+    }
     pub fn crown(self) -> Option<usize> {
         match self {
             Self::InnerFold => Some(0),
@@ -141,6 +150,8 @@ pub struct Route {
     /// Zero cues the entire choir, 1 through 4 cue a single body.
     #[serde(default)]
     pub voice: usize,
+    #[serde(default)]
+    pub layer: usize,
     pub source: usize,
     pub target: Target,
     pub depth: f32,
@@ -159,6 +170,7 @@ impl Route {
             enabled: true,
             petal: 0,
             voice: 0,
+            layer: 0,
             source,
             target,
             depth,
@@ -171,6 +183,7 @@ impl Route {
         self.source < crate::analysis::COUNT
             && self.petal <= 8
             && self.voice <= 4
+            && self.layer < layers::COUNT
             && (-8.0..=8.).contains(&self.depth)
             && (0.01..=1.).contains(&self.threshold)
             && (0.0..=10.).contains(&self.release)
@@ -184,6 +197,10 @@ pub struct Look {
     pub classic_mandala: bool,
     #[serde(default)]
     pub classic_lava: bool,
+    #[serde(default = "layers::flower")]
+    pub flower_layers: [Layer; layers::COUNT],
+    #[serde(default = "layers::lava")]
+    pub lava_layers: [Layer; layers::COUNT],
     #[serde(default)]
     pub manual_flight: bool,
     pub palette: usize,
@@ -215,6 +232,8 @@ impl Default for Look {
             scene: MANDALA,
             classic_mandala: false,
             classic_lava: false,
+            flower_layers: layers::flower(),
+            lava_layers: layers::lava(),
             manual_flight: false,
             palette: 0,
             style: 5,
@@ -227,6 +246,30 @@ impl Default for Look {
 }
 
 impl Look {
+    pub fn layer_target(&self) -> Option<Target> {
+        if self.mandala_3d() {
+            Some(Target::MandalaLayer)
+        } else if self.lava_3d() {
+            Some(Target::ChoirLayer)
+        } else {
+            None
+        }
+    }
+
+    pub fn layers(&self) -> &[Layer; layers::COUNT] {
+        if self.scene == LAVA {
+            &self.lava_layers
+        } else {
+            &self.flower_layers
+        }
+    }
+    pub fn layers_mut(&mut self) -> &mut [Layer; layers::COUNT] {
+        if self.scene == LAVA {
+            &mut self.lava_layers
+        } else {
+            &mut self.flower_layers
+        }
+    }
     pub fn spatial(&self) -> bool {
         self.mandala_3d() || self.lava_3d()
     }
@@ -243,6 +286,11 @@ impl Look {
             && self.style < STYLES.len()
             && self.background < BACKGROUNDS.len()
             && self.camera < CAMERAS.len()
+            && self
+                .flower_layers
+                .iter()
+                .chain(&self.lava_layers)
+                .all(Layer::valid)
             && self.routes.iter().flatten().all(|r| r.valid())
             && Target::KNOBS
                 .iter()
@@ -313,6 +361,13 @@ mod tests {
         let mut look = Look::default();
         look.knobs.reaction = 3.85;
         look.manual_flight = true;
+        look.lava_layers[0].amount = 1.6;
+        look.flower_layers[3].enabled = false;
+        look.flower_layers[4].source = 7;
+        look.routes[6] = Some(Route {
+            layer: 6,
+            ..Route::new(8, Target::MandalaLayer, 0.6)
+        });
         look.classic_lava = true;
         look.knobs.split_force = 2.25;
         look.routes[3] = Some(Route {
@@ -335,6 +390,8 @@ mod tests {
         assert!(!first.manual_flight);
         let lava = decode(r#"{"scene":8,"palette":1}"#).unwrap();
         assert!(lava.lava_3d());
+        assert_eq!(lava.lava_layers, layers::lava());
+        assert_eq!(lava.flower_layers, layers::flower());
         assert_eq!(lava.knobs.cohesion, 1.);
         let legacy:Route=serde_json::from_str(r#"{"enabled":true,"source":4,"target":"zoom","depth":0.25,"curve":"Linear","threshold":0.5,"release":0.5}"#).unwrap();
         assert_eq!(legacy.petal, 0);
@@ -354,6 +411,9 @@ mod tests {
         look.routes[2] = Some(Route::new(crate::analysis::COUNT, Target::Zoom, 1.));
         assert!(!look.valid());
         look.routes[2] = None;
+        look.lava_layers[5].source = crate::analysis::COUNT;
+        assert!(!look.valid());
+        look.lava_layers = layers::lava();
         look.knobs.reaction = f32::NAN;
         assert!(!look.valid());
     }

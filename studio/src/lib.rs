@@ -9,6 +9,7 @@ mod host;
 #[cfg(target_arch = "wasm32")]
 #[path = "web_audio.rs"]
 mod host;
+mod layers;
 mod liquid;
 mod look;
 mod render;
@@ -31,6 +32,7 @@ pub struct Studio {
     engine: engine::Engine,
     tab: usize,
     editing_route: usize,
+    editing_layer: Option<usize>,
     focus: bool,
     panel: bool,
     last_compact: Option<bool>,
@@ -50,14 +52,14 @@ impl Studio {
         let look = favorite.unwrap_or_default();
         // Open a shareable performance without modifying a saved look.
         #[cfg(target_arch = "wasm32")]
-        let look = if cc.integration_info.web_info.location.hash == "#lava-choir" {
-            Look {
+        let look = match cc.integration_info.web_info.location.hash.as_str() {
+            "#lava-choir" => Look {
                 scene: look::LAVA,
                 palette: 1,
                 ..Look::default()
-            }
-        } else {
-            look
+            },
+            "#cosmic-mandala" => Look::default(),
+            _ => look,
         };
         Self {
             audio: host::Audio::new(),
@@ -71,6 +73,7 @@ impl Studio {
             engine: Default::default(),
             tab: 0,
             editing_route: 0,
+            editing_layer: None,
             focus: false,
             panel: false,
             last_compact: None,
@@ -137,6 +140,11 @@ impl eframe::App for Studio {
             }
             if ctx.input(|i| i.key_pressed(Key::H)) {
                 self.focus = !self.focus;
+            }
+            if self.look.spatial() && ctx.input(|i| i.key_pressed(Key::L) && !i.modifiers.any()) {
+                self.open_layers(self.tab != 3 || !self.panel);
+                self.panel = true;
+                self.focus = false;
             }
             if self.look.mandala_3d() && ctx.input(|i| i.key_pressed(Key::D) && !i.modifiers.any())
             {

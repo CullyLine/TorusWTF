@@ -84,6 +84,7 @@ pub struct Frame {
     pub framing: [f32; 4],
     pub petals: [[f32; 4]; 24],
     pub liquid: [f32; 4],
+    pub layers: [[f32; 4]; crate::layers::COUNT],
 }
 
 struct Surface {
@@ -229,13 +230,7 @@ impl egui_wgpu::CallbackTrait for Frame {
             let targets = surface
                 .targets
                 .get_or_insert_with(|| mandala::Targets::new(device, size));
-            gpu.mandala.draw(
-                encoder,
-                &surface.view,
-                targets,
-                self.detail[0] + self.accents[2] > 0.,
-                self.bloom[1],
-            );
+            gpu.mandala.draw(encoder, &surface.view, targets, self);
             return Vec::new();
         }
         surface.targets = None;

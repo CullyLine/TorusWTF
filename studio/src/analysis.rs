@@ -4,7 +4,7 @@ use rustfft::{num_complex::Complex32, Fft, FftPlanner};
 use std::{f32::consts::TAU, sync::Arc};
 
 pub const N: usize = 2048;
-pub const COUNT: usize = 22;
+pub const COUNT: usize = 23;
 pub const SIGNALS: [&str; COUNT] = [
     "Bass",
     "Mids",
@@ -28,6 +28,7 @@ pub const SIGNALS: [&str; COUNT] = [
     "Echo",
     "Convergence",
     "Silence",
+    "Harmony",
 ];
 
 pub const HINTS: [&str; COUNT] = [
@@ -53,6 +54,7 @@ pub const HINTS: [&str; COUNT] = [
     "Repeats the estimated beat during a quiet gap, then fades.",
     "Rises when bass, mids and highs move together.",
     "Rises after about a third of a second of near silence.",
+    "Estimates when two or more distinct pitches sound together.",
 ];
 
 fn unit(x: f32) -> f32 {
@@ -220,12 +222,82 @@ impl Correlation {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct Pitch {
+    hz: f32,
+    power: f32,
+    age: f32,
+}
+
+// Look for pairs of sustained spectral peaks, discounting likely overtones
+// of a lower peak. The short FFT cannot resolve every close interval.
+#[derive(Default)]
+struct Harmony {
+    previous: [Pitch; 16],
+}
+
+impl Harmony {
+    fn update(&mut self, mag: &[f32; N / 2], spacing: f32, total: f32, dt: f32) -> f32 {
+        let mut peaks = [Pitch::default(); 16];
+        let mut count = 0;
+        let mut mid = 0.;
+        let mut best = 0.0_f32;
+        for i in 2..mag.len() - 2 {
+            let center = i as f32 * spacing;
+            if center > 2600. {
+                break;
+            }
+            if center < 115. {
+                continue;
+            }
+            let m = mag[i];
+            mid += m * m;
+            let (a, b) = (mag[i - 1], mag[i + 1]);
+            if m <= a || m < b || m * m < 0.006 * total.max(1e-10) || count == peaks.len() {
+                continue;
+            }
+            // Interpolate a Hann-window peak and compare the neighboring
+            // bins against its shoulders to reject broad noisy ridges.
+            let hz = center + spacing * 2. * (b - a) / (a + 2. * m + b);
+            let power = a * a + m * m + b * b;
+            if mag[i - 2].max(mag[i + 2]) > 0.58 * m {
+                continue;
+            }
+            let lower = &peaks[..count];
+            if lower.iter().any(|p| {
+                let multiple = (hz / p.hz).round();
+                multiple >= 2. && (hz - multiple * p.hz).abs() < (0.023 * hz).max(0.38 * spacing)
+            }) {
+                continue;
+            }
+            let age = self
+                .previous
+                .iter()
+                .find(|p| p.hz > 0. && (p.hz - hz).abs() < (0.025 * hz).max(0.55 * spacing))
+                .map_or(0., |p| (p.age + dt).min(0.12));
+            for p in lower {
+                if hz - p.hz > (0.045 * hz).max(1.95 * spacing) {
+                    let persistence = unit(age.min(p.age) / 0.09);
+                    best = best.max(persistence * (p.power * power).sqrt());
+                }
+            }
+            peaks[count] = Pitch { hz, power, age };
+            count += 1;
+        }
+        self.previous = peaks;
+        // Energy must be concentrated in resolvable notes and make up a
+        // useful fraction of the mix, even in a bass-heavy passage.
+        unit((best / mid.max(1e-10) - 0.026) * 6.8) * unit(3.8 * mid / total.max(1e-10))
+    }
+}
+
 #[derive(Default)]
 struct History {
     output: [f32; COUNT],
     bands: [Follower; 3],
     rhythm: Rhythm,
     correlation: Correlation,
+    harmony: Harmony,
     gap: f32,
     voice_shape: [f32; 12],
     articulation: f32,
@@ -375,6 +447,9 @@ impl Analysis {
             * strength
             * (1.0 - 0.8 * v[6]);
         follow(&mut v[10], voice, dt, 0.13, 0.28);
+        let harmony =
+            h.harmony.update(&self.magnitudes, spacing, power, dt) * strength * (1. - 0.84 * v[6]);
+        follow(&mut v[22], harmony, dt, 0.11, 0.18);
 
         // A short envelope drives energy, a slower one describes the swell.
         // Section compares them with a multi-second reference, where a steady
@@ -502,6 +577,37 @@ mod tests {
     }
 
     #[test]
+    fn harmony_distinguishes_simultaneous_pitches_from_one_note_and_its_partials() {
+        for rate in [22050., 44100., 48000., 96000.] {
+            let mut a = Analysis::new();
+            let one = tone(440., rate);
+            let overtone = tone(880., rate);
+            let other = tone(660., rate);
+            let pair = std::array::from_fn(|i| one[i] + other[i]);
+            let same = std::array::from_fn(|i| one[i] + 0.6 * overtone[i]);
+            for samples in [&one, &same, &[0.; N]] {
+                for _ in 0..45 {
+                    assert!(a.process(samples, rate, 1. / 60.)[22] < 0.02);
+                }
+            }
+            // A transient alone cannot open the harmony layer.
+            assert_eq!(a.process(&pair, rate, 1. / 60.)[22], 0.);
+            for _ in 0..60 {
+                a.process(&pair, rate, 1. / 60.);
+            }
+            assert!(
+                a.history.output[22] > 0.8,
+                "{rate}: {}",
+                a.history.output[22]
+            );
+            for _ in 0..60 {
+                a.process(&[0.; N], rate, 1. / 60.);
+            }
+            assert!(a.history.output[22] < 0.01);
+        }
+    }
+
+    #[test]
     fn separates_bands_across_devices() {
         for rate in [22050., 44100., 48000., 96000.] {
             for (band, hz) in [110., 920., 7000.].iter().enumerate() {
@@ -622,6 +728,7 @@ mod tests {
                     events += 1;
                 }
                 assert!(v[10] < 0.15, "{}", v[10]);
+                assert!(v[22] < 0.08, "{}", v[22]);
             }
         }
         assert!(events < 5, "{events}");
@@ -717,12 +824,11 @@ mod tests {
                 let gap = |a: &[f32; 4], b: &[f32; 4]| {
                     (a[0] - b[0]).hypot(a[1] - b[1]).hypot(a[2] - b[2]) - a[3] - b[3]
                 };
-                if body[..2]
-                    .iter()
-                    .all(|p| body[2..].iter().all(|q| gap(p, q) > 0.12))
-                {
+                let tip = &body[3];
+                let mut visible = body[..3].iter().filter(|p| p[3] > 0.);
+                if tip[3] > 0.05 && visible.clone().all(|p| gap(p, tip) > 0.12) {
                     detached[i] = true;
-                } else if detached[i] && body.windows(2).all(|w| gap(&w[0], &w[1]) < 0.) {
+                } else if detached[i] && (tip[3] == 0. || visible.any(|p| gap(p, tip) < 0.)) {
                     completed[i] += 1;
                     detached[i] = false;
                 }
@@ -767,6 +873,7 @@ mod tests {
             }
             assert!(onsets[3] > 8 && onsets[6] > 20);
             assert!(peaks[3] > 0.75 && means[3] < 0.45);
+            assert!(peaks[22] > 0.12, "harmony peak {}", peaks[22]);
         }
     }
 }

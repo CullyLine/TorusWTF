@@ -1,4 +1,4 @@
-// The mandala lives in XY, with the treble crown closest to the lens.
+// The mandala lives in XY, with the inner crown closest to the lens.
 // A second copy lets the camera come to rest at the next flower without a cut.
 fn crown_center(layer:u32,copy:u32)->vec3f{
     let z=(1.0-f32(layer))*g.bloom.x-g.bloom.z*f32(copy);
@@ -7,6 +7,15 @@ fn crown_center(layer:u32,copy:u32)->vec3f{
 
 fn hinge_radius(layer:u32)->f32 {
     return array<f32,3>(0.145,0.301,0.554)[layer];
+}
+
+// Each set of jewels and its mounting share one clock and envelope.
+fn crown_drive(layer:u32)->vec4f {
+    return g.layers[select(0u,1u,layer==1u)];
+}
+
+fn crown_growth(layer:u32)->f32 {
+    return sqrt(clamp(crown_drive(layer).x,0.,1.));
 }
 
 fn project(world:vec3f)->vec4f {
@@ -59,20 +68,21 @@ fn spark_vs(@builtin(vertex_index) idx:u32,@builtin(instance_index) id:u32)->Spa
     let rng=fract((seed.xxy+seed.yzz)*seed.zyx);
     let layer=u32(n)%3u;
     let copy=id/960u;
-    let t=g.screen.z;
-    let theta=6.2831853*rng.y+(t*0.18+g.travel.y*0.12+g.travel.w*0.18)*(rng.z+0.26)*select(1.,-1.,layer==1u);
-    let u=fract(rng.x+0.032*t+0.061*g.travel.x+0.66*g.accents.w);
-    let spread=hinge_radius(layer)+0.04+u*(0.51+0.88*rng.y);
+    let drive=g.layers[3];
+    let t=drive.w;
+    let theta=6.2831853*rng.y+(t*0.21+drive.z*0.86)*(rng.z+0.26)*select(1.,-1.,layer==1u);
+    let u=fract(rng.x+0.075*t+0.66*g.accents.w);
+    let spread=hinge_radius(layer)+0.04+u*(0.43+0.57*rng.y)+drive.z*(0.24+0.52*rng.z);
     let z=(rng.z-0.5)*1.57+0.18*sin(4.0*theta+t*0.51);
     let center=crown_center(layer,copy)+vec3f(spread*cos(theta),spread*sin(theta),z);
     let lens=center-g.observer.xyz;
     let d=dot(lens,g.forward.xyz);
     let focal=max(0.12,g.observer.w);
     let scale=max(0.009+0.015*rng.x,4.8*d/(min(g.screen.x,g.screen.y)*focal));
-    let radius=scale*(1.+0.55*g.beat.y+0.2*g.accents.z);
+    let radius=scale*(1.+0.55*drive.y+0.2*g.accents.z);
     let world=center+(g.right.xyz*quad.x+g.up.xyz*quad.y)*radius;
     let weight=sin(u*3.14159)*smoothstep(0.09,0.59,d)*(1.-smoothstep(3.38,5.65,d));
-    let intensity=(g.detail.x+1.8*g.accents.z)*g.lens.x*(0.55+g.beat.y*0.97+0.56*g.beat.z);
+    let intensity=(g.detail.x+1.8*g.accents.z)*g.lens.x*drive.x*(0.90+0.82*drive.y);
     let c=weight*intensity*(0.19+sqrt(palette(rng.x)))*(0.23+0.76*rng.z);
     return Spark(project(world),quad,c);
 }
@@ -97,24 +107,25 @@ fn silk_path(u:f32,id:u32)->vec3f{
     let sector=(id/2u)%8u;
     let wing=select(-1.,1.,id%2u==0u);
     let spread=sin(u*3.14159265);
-    let t=g.screen.z;
+    let t=g.layers[5].w;
     if id<96u{
         let layer=(id/16u)%3u;
         let anchor=crown_center(layer,id/48u);
-        let pose=g.petals[layer*8u+sector];
+        let spin=f32(sector)*0.78539816+select(0.11,-0.14,layer==1u)*t;
         let r0=hinge_radius(layer);
         let r1=array<f32,3>(0.301,0.554,1.09)[layer];
-        let r=mix(r0,r1,u)+0.045*spread*sin(6.28*u+pose.y);
-        let arc=0.392699+wing*spread*(0.217+0.04*pose.w);
-        let a=pose.x+arc+0.16*sin(3.14159265*u+0.6*t)*spread;
-        let z=select(-g.bloom.x*u,-0.028*u,layer==2u)+spread*(0.094*sin(pose.y)-0.039);
+        let phase=sin(spin*2.+0.94*t);
+        let r=mix(r0,r1,u)+0.045*spread*sin(6.28*u+phase);
+        let arc=0.392699+wing*spread*(0.315+0.08*g.layers[5].y);
+        let a=spin+arc+0.18*sin(3.14159265*u+0.6*t)*spread;
+        let z=select(-g.bloom.x*u,-0.028*u,layer==2u)+spread*(0.128*phase+0.044);
         return anchor+vec3f(r*cos(a),r*sin(a),z);
     }
     // A double helix of luminous threads unfolds on the way out.
     let lane=f32((id-96u)/16u);
     let origin=f32(sector)*0.78539816;
     let r=0.97+0.18*sin(12.566*u+2.0*origin+0.47*t)+0.078*lane;
-    let angle=origin+wing*(4.4*u+0.083*t+0.044*g.travel.x)
+    let angle=origin+wing*(4.4*u+0.13*t)
         +0.14*sin(u*12.+0.49*t+0.86*lane)+lane*0.036;
     let z=-g.bloom.x-u*(g.bloom.z-2.*g.bloom.x);
     return vec3f(r*cos(angle),r*sin(angle),z);
@@ -130,19 +141,20 @@ fn silk_vs(@builtin(vertex_index) idx:u32,@builtin(instance_index) id:u32)->Thre
     let v=(aim.xy*clip.w-clip.xy*aim.w)*g.screen.xy;
     let norm=vec2f(-v.y,v.x)/max(length(v),0.000001);
     let wide=id>=96u;
-    let width=select(1.62,2.64,wide);
+    let width=select(2.14,2.86,wide);
     let delta=corner.y*norm*clip.w*2.0*width/g.screen.xy;
     clip=vec4f(clip.xy+delta,clip.zw);
     let face=f32((id/16u)%3u);
     let seed=f32(id%48u)*0.392699;
-    let pulse=0.5+0.5*cos(7.2*u+seed-(g.screen.z*1.48+g.travel.x+g.travel.y));
+    let drive=g.layers[5];
+    let pulse=0.5+0.5*cos(7.2*u+seed-2.36*drive.w-5.6*drive.z);
     let trace=pow(pulse,10.);
     let color=0.13+sqrt(palette(0.5+0.5*sin(1.6*face+seed+2.0*u)));
     let strength=select(
-        (0.14+0.24*trace+0.092*g.beat.y)*(1.-smoothstep(3.62,5.37,clip.w)),
-        (0.22+0.34*trace+0.19*g.beat.z)*smoothstep(0.34,0.57,g.bloom.y)*(1.-smoothstep(0.78,0.94,g.bloom.y))*sin(3.14159265*u),
+        (0.35+0.61*trace+0.13*drive.y)*(1.-smoothstep(3.62,5.37,clip.w)),
+        (0.39+0.57*trace+0.22*drive.y)*smoothstep(0.34,0.57,g.bloom.y)*(1.-smoothstep(0.78,0.94,g.bloom.y))*sin(3.14159265*u),
         wide);
-    return Thread(clip,vec2f(corner.y,u),color*(strength*g.lens.x)*smoothstep(0.04,0.25,clip.w));
+    return Thread(clip,vec2f(corner.y,u),color*(strength*g.lens.x*drive.x)*smoothstep(0.04,0.25,clip.w));
 }
 @fragment
 fn silk_fs(v:Thread)->@location(0) vec4f{

@@ -1,6 +1,5 @@
-//! Each voice has two moving masses. A pair of smaller lobes shapes the
-//! meniscus between them. As the neck thins it retracts into both masses,
-//! letting the same smooth-union surface separate and join continuously.
+//! Each arm has an independently sprung root, two tendril nodes and a
+//! satellite. A zero radius removes a node from the field entirely.
 use crate::render::Frame;
 
 type Ball = [f32; 4];
@@ -25,9 +24,7 @@ impl Mass {
 struct Voice {
     root: Mass,
     tip: Mass,
-    tone: f32,
-    average: f32,
-    strike: f32,
+    arm: [Mass; 2],
     cue_time: f32,
     level: f32,
 }
@@ -37,6 +34,7 @@ pub struct Liquid {
     voices: [Voice; 4],
     skin: [Ball; 16],
     ready: bool,
+    clock: f32,
 }
 
 fn length([x, y, z]: [f32; 3]) -> f32 {
@@ -60,10 +58,7 @@ impl Liquid {
     // each droplet. Pausing in mid-split now lets the liquid settle.
     pub fn clear_audio(&mut self) {
         for v in &mut self.voices {
-            v.tone = 0.;
-            v.strike = 0.;
             v.cue_time = 0.;
-            v.average = 0.;
             v.level = 0.;
         }
     }
@@ -81,99 +76,96 @@ impl Liquid {
         self.voices.each_ref().map(|v| v.level)
     }
 
-    pub fn step(&mut self, dt: f32, time: f32, frame: &Frame, controls: [f32; 3]) -> [Ball; 16] {
+    pub fn step(&mut self, dt: f32, frame: &Frame, controls: [f32; 3]) -> [Ball; 16] {
         let dt = dt.clamp(0., 0.1);
-        if self.ready && dt == 0. {
-            return self.skin;
-        }
-        let [bass, mids, treble, kick] = frame.audio;
-        let [snare, hat, _, swell] = frame.beat;
-        let tones = [bass, mids, treble, swell];
-        let hits = [kick, snare, hat, frame.mood[2]];
+        // At zero speed the masses freeze, but layer visibility must still
+        // respond immediately to solo, mute and the envelope controls.
+        // The global motion clock accelerates on several unrelated bands.
+        // Integrate the scaffold's slow precession separately so changing a
+        // spark or filament signal cannot shift every mass in the choir.
+        self.clock += dt;
         let [stretch, split, grip] = controls;
         let twist = frame.tuning[1] - 0.5;
         let steps = ((dt * 180.).ceil() as usize).max(1);
         let h = dt / steps as f32;
+        let [core, neck, pearl, _, _, _, gravity, nova] = frame.layers;
+        let pull = 1. - (0.12 * gravity[0] + 0.20 * gravity[1]).min(0.48);
+        let eject = (0.22 * nova[0] + 0.61 * nova[1]).min(1.);
+        let scale = |amount: f32| amount.min(1.6).sqrt();
         for (i, voice) in self.voices.iter_mut().enumerate() {
-            let rate = [19., 25., 33., 14.][i];
-            let size = [0.365, 0.285, 0.240, 0.305][i];
-            // The bass lobe has the thickest neck and needs more travel
-            // than the light treble lobe to break free on the same accent.
-            let impulse = [0.82, 0.54, 0.45, 0.70][i];
-            // Vocal confidence rises over a phrase. Compare it with a
-            // longer baseline than the sharp drum envelopes.
-            let baseline = if i == 3 { 0.92 } else { 0.31 };
-            let sensitivity = if i == 3 { 1.65 } else { 1.0 };
-            let phase = time * [0.72, 0.90, 1.12, 0.57][i] + i as f32 * 2.29;
-            let angle = [-2.53, 0.24, -0.94, 1.99][i] + time * 0.29 + 0.41 * phase.sin();
-            let tilt = [0.48, -0.56, -0.35, 0.53][i] + 0.53 * (phase * 0.71).sin();
-            let root = 0.21 + 0.065 * (phase * 0.81).cos();
-            let reach = [0.685, 0.665, 0.61, 0.665][i] + 0.055 * phase.sin();
-            let curl = 0.39 * (phase * 0.93).cos() + 0.31 * twist;
-            let lift = tilt + 0.40 * (phase + 0.83).sin();
+            let rate = [19., 25., 33., 15.][i];
+            let size = [0.375, 0.31, 0.268, 0.329][i];
+            let phase = self.clock * [0.72, 0.90, 1.12, 0.57][i] + i as f32 * 2.29;
+            let angle = [-2.53, 0.24, -0.94, 1.99][i] + self.clock * 0.29 + 0.39 * phase.sin();
+            let tilt = [0.48, -0.56, -0.35, 0.53][i] + 0.48 * (phase * 0.71).sin();
+            let span = |r: f32| r * pull + eject;
+            let root = 0.23 + 0.055 * (phase * 0.81).cos() + 0.09 * core[1];
+            let base = polar(angle, tilt + 0.1 * (core[3] + phase).sin(), span(root));
+            let curl = 0.36 * (phase * 0.93).cos() + 0.24 * twist;
+            let lift = 0.26 * (phase + 0.83).sin();
+            let flex = (stretch * (0.07 * neck[0] + 0.21 * neck[1])).min(0.37);
+            let bend = 0.27 * (neck[3] * 1.48 + phase).sin() + 0.38 * flex;
+            let arm = [
+                polar(
+                    angle + 0.55 * curl - 0.44 * bend,
+                    tilt + 0.43 * lift,
+                    span(0.408 + 0.39 * flex),
+                ),
+                polar(
+                    angle + curl + 0.32 * bend,
+                    tilt + lift + 0.45 * bend,
+                    span(0.614 + flex),
+                ),
+            ];
+
+            // A manual split is an additional satellite cue. The engine
+            // supplies a zero allowance when muted or soloing another layer.
+            let cue = ((voice.cue_time - 0.46) / 0.20).clamp(0., 1.) * frame.framing[3];
+            voice.cue_time = (voice.cue_time - dt).max(0.);
+            let presence = pearl[0].max(cue);
+            let wave = (pearl[3] * 1.58 + phase).sin();
+            // The four lobes undulate at different rates. An accent throws
+            // the outward-facing lobes further, so each hit favors a new
+            // direction. A manually selected arm always gets its full cue.
+            let strength = pearl[1] * (0.73 + 0.36 * wave);
+            voice.level = strength.max(cue).min(1.);
+            // Use the second half of a burst for the return journey. The
+            // satellite should still be visible when it meets the core.
+            let flight = ((0.61 - pearl[2]) / 0.34).clamp(0., 1.);
+            let force = (strength * flight).max(cue * 0.84);
+            let throw = (split * force / (0.48 + 0.52 * grip))
+                .max(cue * 0.78)
+                .min(0.96);
+            let rest = 0.39 + 0.36 * (presence * flight).max(cue).min(1.) + 0.04 * phase.sin();
+            let end = polar(angle + curl + 0.28 * wave, tilt + lift, span(rest + throw));
             if !self.ready {
-                voice.root.p = polar(angle, tilt, root);
-                voice.tip.p = polar(angle + curl, lift, reach);
+                voice.root.p = base;
+                voice.arm[0].p = arm[0];
+                voice.arm[1].p = arm[1];
+                voice.tip.p = polar(angle + curl, tilt + lift, rest);
             }
 
+            // Keep the nodes mechanically independent. Their smooth union
+            // forms a shared neck only where the visible surfaces meet.
             for _ in 0..steps {
-                // Contrast against this voice's recent activity so sustained
-                // sound can carry a long curve without holding the neck open.
-                let accent = ((hits[i] - voice.average) * sensitivity)
-                    .max(0.58 * (tones[i] - voice.tone))
-                    .min(1.6);
-                voice.average += (hits[i] - voice.average) * (1. - (-h / baseline).exp());
-                voice.tone += (tones[i] - voice.tone) * (1. - (-h * rate * 0.7).exp());
-                voice.strike = accent.max(voice.strike * (-h * rate / 2.85).exp());
-                let cue = ((voice.cue_time - 0.50) / 0.15).clamp(0., 1.);
-                voice.cue_time = (voice.cue_time - h).max(0.);
-                let hit = voice.strike.max(cue);
-                voice.level = (0.50 * voice.tone + hit).min(1.);
-
-                let draw = (stretch * (0.19 * voice.tone + 0.14 * hit)).min(0.42);
-                let throw = (split * voice.strike * impulse / (0.48 + 0.52 * grip))
-                    .max(cue * 0.56)
-                    .min(0.85);
-                let mut base = polar(angle, tilt, root + 0.10 * hit);
-                let mut end = polar(angle + curl + 0.44 * draw, lift, reach + draw + throw);
-
-                // Surface tension acts over a finite range. The pearl tugs
-                // the heavy core along until contact is lost, then coasts.
-                let delta = std::array::from_fn(|d| voice.tip.p[d] - voice.root.p[d]);
-                let gap = length(delta) - 1.68 * size;
-                let pull = grip * (0.42 - gap).clamp(0., 0.25) * 0.40;
-                for d in 0..3 {
-                    base[d] += delta[d] * pull * 0.48;
-                    end[d] -= delta[d] * pull;
-                }
                 voice.root.follow(base, rate * 0.69, h);
+                voice.arm[0].follow(arm[0], rate * 0.77, h);
+                voice.arm[1].follow(arm[1], rate * 0.64, h);
                 voice.tip.follow(end, rate, h);
             }
-
-            let a = voice.root.p;
-            let b = voice.tip.p;
-            let delta = std::array::from_fn(|d| b[d] - a[d]);
-            let span = length(delta).max(0.001);
-            let radius = size * (1. + 0.11 * voice.tone);
-            let pearl = radius * 0.69;
-            let gap = span - radius - pearl;
-            let strain = ((gap - 0.04 * grip) / (1.34 * size)).clamp(0., 1.);
-            let pinch = strain * strain * (3. - 2. * strain);
-            let bend = polar(
-                angle + std::f32::consts::FRAC_PI_2,
-                phase + twist,
-                size * (0.44 + 0.15 * twist) * (1. - pinch),
-            );
-            let neck = |p: [f32; 3], r: f32, sign: f32| {
-                let along = (r / span).min(0.49) * (0.98 - 0.39 * pinch);
-                let center = std::array::from_fn(|d| p[d] + delta[d] * sign * along + bend[d]);
-                ball(center, radius * (0.61 + 0.05 * sign) * (1. - 0.69 * pinch))
-            };
+            let root_size = size * (1. + 0.22 * core[1]) * scale(core[0]);
+            let neck_size = (0.19 + 0.14 * size) * scale(neck[0]) * (1. - 0.27 * flex);
+            // Keep a thinning tendril contiguous until it has withdrawn,
+            // even when the separate satellite layer is switched off.
+            let stem = voice.arm[0].p;
+            let delta = std::array::from_fn(|d| voice.arm[1].p[d] - stem[d]);
+            let reach = (1.85 * neck_size / length(delta).max(0.00001)).min(1.);
+            let end = std::array::from_fn(|d| stem[d] + reach * delta[d]);
             self.skin[i * 4..i * 4 + 4].copy_from_slice(&[
-                ball(a, radius),
-                neck(a, radius, 1.),
-                neck(b, pearl, -1.),
-                ball(b, pearl),
+                ball(voice.root.p, root_size),
+                ball(stem, neck_size),
+                ball(end, neck_size * 0.86),
+                ball(voice.tip.p, size * 0.69 * scale(presence)),
             ]);
         }
         self.ready = true;
@@ -191,42 +183,63 @@ mod tests {
         length(std::array::from_fn(|d| a[d] - b[d])) - a[3] - b[3]
     }
 
+    fn pose(layers: [[f32; 4]; 8]) -> [Ball; 16] {
+        let mut choir = Liquid::default();
+        let frame = Frame {
+            layers,
+            ..Frame::default()
+        };
+        for _ in 0..24 {
+            choir.step(1. / 60., &frame, NORMAL);
+        }
+        choir.skin
+    }
+
     #[test]
-    fn each_attack_tears_its_own_neck_then_the_skin_rejoins() {
-        for i in 0..4 {
-            let mut played = Liquid::default();
-            let mut idle = Liquid::default();
-            let rest = Frame::default();
-            let mut sound = rest;
-            match i {
-                0 => sound.audio[3] = 1.,
-                1 => sound.beat[0] = 1.,
-                2 => sound.beat[1] = 1.,
-                _ => sound.mood[2] = 1.,
-            }
-            let mut detached = false;
-            for tick in 0..100 {
-                let t = tick as f32 / 60.;
-                let frame = if (10..18).contains(&tick) {
-                    &sound
+    fn soloed_parts_are_independent_and_muted_parts_disappear() {
+        let baseline = pose([[0.; 4]; 8]);
+        for layer in 0..6 {
+            let mut levels = [[0.; 4]; 8];
+            levels[layer] = [1.; 4];
+            let active = pose(levels);
+            for (i, ball) in active.into_iter().enumerate() {
+                if [0, 1, 1, 2][i % 4] == layer {
+                    assert!(ball[3] > 0.);
                 } else {
-                    &rest
-                };
-                let a = played.step(1. / 60., t, frame, NORMAL);
-                let b = idle.step(1. / 60., t, &rest, NORMAL);
-                let start = i * 4;
-                assert_eq!(a[..start], b[..start]);
-                assert_eq!(a[start + 4..], b[start + 4..]);
-                let body = &a[start..start + 4];
-                // The clearance exceeds the shader's smooth-union blend.
-                detached |= body[..2]
-                    .iter()
-                    .all(|&p| body[2..].iter().all(|&q| gap(p, q) > 0.12));
-                if tick == 0 || tick == 99 {
-                    assert!(body.windows(2).all(|pair| gap(pair[0], pair[1]) < 0.));
+                    assert_eq!(ball, baseline[i]);
+                    assert_eq!(ball[3], 0.);
                 }
             }
-            assert!(detached, "voice {i} never split");
+        }
+    }
+
+    #[test]
+    fn manual_split_works_in_silence_and_respects_satellite_mute() {
+        for i in 0..4 {
+            let mut choir = Liquid::default();
+            let mut frame = Frame {
+                framing: [0., 0., 0., 1.],
+                ..Default::default()
+            };
+            frame.layers[0][0] = 1.;
+            frame.layers[1][0] = 1.;
+            choir.step(1. / 60., &frame, NORMAL);
+            choir.split(i + 1);
+            let mut detached = false;
+            for tick in 0..75 {
+                let balls = choir.step(1. / 60., &frame, NORMAL);
+                let body = &balls[i * 4..i * 4 + 4];
+                detached |= body[3][3] > 0. && body[..3].iter().all(|&p| gap(p, body[3]) > 0.12);
+                for j in 0..4 {
+                    if j != i || tick == 74 {
+                        assert_eq!(balls[j * 4 + 3][3], 0.);
+                    }
+                }
+            }
+            assert!(detached);
+            frame.framing[3] = 0.;
+            choir.split(i + 1);
+            assert_eq!(choir.step(1. / 60., &frame, NORMAL)[i * 4 + 3][3], 0.);
         }
     }
 
@@ -240,8 +253,10 @@ mod tests {
                 }
                 liquid.step(
                     1. / fps as f32,
-                    tick as f32 / fps as f32,
-                    &Frame::default(),
+                    &Frame {
+                        framing: [0., 0., 0., 1.],
+                        ..Default::default()
+                    },
                     NORMAL,
                 );
             }
@@ -261,18 +276,18 @@ mod tests {
         for tick in 0..360 {
             let gain = if tick % 6 < 3 { 1.6 } else { 0. };
             let frame = Frame {
-                audio: [gain; 4],
-                beat: [gain; 4],
-                mood: [gain; 4],
+                layers: [[1.9, gain, 0., tick as f32 * 0.045]; 8],
                 tuning: [1., 3., 0., 8.],
                 ..Default::default()
             };
             let dt = if tick % 60 == 0 { 5. } else { 0.03 };
-            let pose = liquid.step(dt, tick as f32 * 0.045, &frame, [2.5, 2.5, 0.]);
+            let pose = liquid.step(dt, &frame, [2.5, 2.5, 0.]);
             for [x, y, z, r] in pose {
                 assert!(r > 0. && length([x, y, z]) + r < 1.72);
             }
-            assert_eq!(liquid.step(0., 0., &Frame::default(), NORMAL), pose);
+            assert_eq!(liquid.step(0., &frame, [2.5, 2.5, 0.]), pose);
+            let muted = liquid.step(0., &Frame::default(), NORMAL);
+            assert!(muted.iter().all(|p| p[3] == 0.));
         }
     }
 }

@@ -31,8 +31,9 @@ fn petal_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) instance
         vec2f(1.,0.), vec2f(0.89,-0.33), vec2f(0.38,-0.67),
         vec2f(0.,-0.82), vec2f(-0.38,-0.67), vec2f(-0.89,-0.33),
         vec2f(-1.,0.), vec2f(-0.89,0.33), vec2f(-0.38,0.74))[side];
-    let span = array<f32, 3>(0.31, 0.45, 0.48)[layer];
-    let halfWidth = array<f32, 3>(0.075, 0.123, 0.144)[layer];
+    let growth = crown_growth(layer);
+    let span = array<f32, 3>(0.31, 0.45, 0.48)[layer] * (0.38 + 0.62 * growth);
+    let halfWidth = array<f32, 3>(0.075, 0.123, 0.144)[layer] * growth;
     let radial = vec3f(cos(pose.x), sin(pose.x), 0.);
     let lateral = vec3f(-radial.y,radial.x,0.);
     let up = vec3f(0.,0.,1.);
@@ -48,7 +49,7 @@ fn petal_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) instance
     let axis = base + arc * (cos(midAngle) * radial + sin(midAngle) * up);
     let tangent = cos(angle) * radial + sin(angle) * up;
     let top = cos(angle) * up - sin(angle) * radial;
-    let twist = (u - 0.28) * (0.19 + 0.075 * pose.w) * sin(pose.x * 4. + g.screen.z * 0.56);
+    let twist = (u - 0.28) * (0.19 + 0.075 * pose.w) * sin(pose.x * 4. + crown_drive(layer).w * 0.56);
     let across = cos(twist) * lateral + sin(twist) * top;
     let above = cos(twist) * top - sin(twist) * lateral;
     let world = axis + halfWidth * (face.x * section.y * across + 0.42 * face.y * section.z * above);
@@ -72,7 +73,8 @@ fn petal_fs(p: PetalVertex) -> @location(0) vec4f {
     let a = abs(y);
     let layer = p.tint.x;
     let energy = p.tint.z;
-    let t = g.screen.z;
+    let drive = crown_drive(u32(layer));
+    let t = drive.w;
     let phase = t * 0.68 + 1.81 * layer + 0.78539816 * p.tint.y;
     let view = normalize(g.observer.xyz - p.world);
     // Combine the physical face plane with the local curvature. The face
@@ -114,7 +116,7 @@ fn petal_fs(p: PetalVertex) -> @location(0) vec4f {
     let ribs = (u - a * (0.15 + 0.065 * u) + 0.021 * sin(a * 5.7)) * 8.;
     let thread = petal_wire(sin(ribs * 3.14159265), 0.095) * smoothstep(0.13, 0.25, a)
                * (1. - smoothstep(0.67, 0.81, a));
-    let race = 0.5 + 0.5 * cos(10. * u - 3. * phase - g.travel.x * 1.8 - g.travel.y);
+    let race = 0.5 + 0.5 * cos(10. * u - 3. * phase - t * 0.7 - drive.z * 6.28);
     let tracer = pow(race, 8.) * (0.32 + 0.49 * energy);
     color += ice * (0.23 + tracer + 0.15 * g.tuning.z) * (border + 0.68 * spine);
     color += mix(accent, ice, 0.34) * ((0.36 + tracer) * vein + 0.15 * thread);
@@ -129,10 +131,11 @@ fn petal_fs(p: PetalVertex) -> @location(0) vec4f {
     color = mix(color, jewel, inset);
     color += ice * (0.42 * petal_wire(diamond - lip, 0.023)
                    + 0.16 * petal_wire(diamond - lip - 0.079, 0.012)
-                   + (0.32 + 0.55 * g.beat.y) * petal_wire(diamond, 0.085));
+                   + (0.32 + 0.55 * drive.y) * petal_wire(diamond, 0.085));
     // A pearl edge follows the selected blade while editing its route.
     if g.framing.z == 1.0 + layer*8.0 + p.tint.y {
         color += vec3f(0.46,1.0,0.86) * (0.34 + border*1.45 + spine*0.50);
     }
-    return vec4f(crystal_tone(color, p.world), 1.);
+    let gain = (0.44 + 0.56 * drive.x) * (1. + 0.21 * drive.y);
+    return vec4f(crystal_tone(color * gain, p.world), min(1., drive.x * 1.86));
 }

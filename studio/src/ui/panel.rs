@@ -4,8 +4,9 @@ use crate::{
     look::{Curve, Route, Target, BACKGROUNDS, CAMERAS, SLOTS, STYLES},
 };
 use Target::*;
+mod layers_panel;
 
-const CHOIR: [&str; 5] = ["All four", "Bass", "Mids", "Highs", "Voice"];
+const CHOIR: [&str; 5] = ["All four", "Body 1", "Body 2", "Body 3", "Body 4"];
 
 fn area(ui: &mut Ui, h: f32) -> Rect {
     ui.allocate_space(vec2(ui.available_width(), h)).1
@@ -82,11 +83,12 @@ fn slider(
     label(ui, pos2(x, y + 11.), Align2::LEFT_CENTER, name, 13.5, HI);
     let mut display = *v * scale;
     if let Some(output) = live {
+        let prefix = if name == "Threshold" { "In" } else { "→" };
         mono(
             ui,
             pos2(r.right() - 79., y + 11.),
             Align2::RIGHT_CENTER,
-            &format!("→ {:.*}{}", precision, output * scale, unit),
+            &format!("{prefix} {:.*}{}", precision, output * scale, unit),
             11.,
             ICE,
         );
@@ -143,9 +145,25 @@ impl Studio {
         style.spacing.scroll.bar_width = 6.;
         style.spacing.scroll.floating_width = 3.;
         style.spacing.scroll.dormant_handle_opacity = 0.45;
+        if self.tab == 3 && !self.look.spatial() {
+            self.open_layers(false);
+        }
         let mut tx = x;
-        for (i, name) in ["Scene", "Style", "Modulation"].iter().enumerate() {
-            let width = (len - 12.) * if i == 2 { 0.412 } else { 0.294 };
+        let spatial = self.look.spatial();
+        for (i, name, portion) in [
+            (0, "Scene", 0.22),
+            (3, "Layers", 0.236),
+            (1, "Style", 0.20),
+            (2, "Modulation", 0.344),
+        ] {
+            if i == 3 && !spatial {
+                continue;
+            }
+            let width = if spatial {
+                (len - 18.) * portion
+            } else {
+                (len - 12.) * if i == 2 { 0.412 } else { 0.294 }
+            };
             if button(
                 ui,
                 rect(tx, bounds.top() + 13., width, 32.),
@@ -154,6 +172,7 @@ impl Studio {
                 name,
                 self.tab == i,
             ) {
+                self.open_layers(i == 3);
                 self.tab = i;
             }
             tx += width + 6.;
@@ -167,13 +186,14 @@ impl Studio {
         let mut inner = ui.new_child(UiBuilder::new().max_rect(body));
         inner.set_clip_rect(body.expand2(vec2(4., 0.)).intersect(bounds));
         ScrollArea::vertical()
-            .id_salt(self.tab)
+            .id_salt((self.tab, self.editing_layer, self.look.scene))
             .auto_shrink([false, false])
             .show(&mut inner, |ui| {
                 ui.set_width(len);
                 match self.tab {
                     0 => self.scene_controls(ui),
                     1 => self.style_controls(ui),
+                    3 => self.layer_controls(ui),
                     _ => self.modulation(ui),
                 }
                 ui.add_space(3.);
@@ -207,6 +227,8 @@ impl Studio {
         ) {
             if let Some(l) = self.favorite {
                 self.look = l;
+                self.editing_layer = None;
+                self.engine.solo = None;
                 self.engine.clear_audio();
             } else {
                 self.notify("Save a look first");
@@ -354,27 +376,17 @@ impl Studio {
             });
         });
         sliders(ui, self, &[Spacing, InnerFold, MiddleFold, OuterFold]);
-        ui.label(RichText::new("Highs curl the inner petals. Voice and snare move the middle. Bass and kick drive the outer ring.").color(DIM).size(12.));
+        ui.label(RichText::new("Primary petals frame the center. Secondary petals bloom in between. Choose their signals in Layers.").color(DIM).size(12.));
     }
     fn lava_controls(&mut self, ui: &mut Ui) {
         let levels = self.engine.liquid.levels();
         let r = area(ui, 30.);
         let width = (r.width() - 18.) * 0.25;
         let [low, mid, high] = PALETTES[self.look.palette].1.map(rgb);
-        let voices = [
-            (
-                "Bass stretches the heaviest body. The kick pulls it apart.",
-                low,
-            ),
-            ("Midrange shapes this voice. Snares pull it apart.", mid),
-            ("Treble and hi-hats throw the smallest droplets.", high),
-            (
-                "Swells stretch this body. Vocal peaks pull it apart.",
-                low.lerp_to_gamma(high, 0.5),
-            ),
-        ];
-        for (i, (tip, color)) in voices.into_iter().enumerate() {
+        let colors = [low, mid, high, low.lerp_to_gamma(high, 0.5)];
+        for (i, color) in colors.into_iter().enumerate() {
             let name = CHOIR[i + 1];
+            let tip = "Split this body using the Satellite droplets layer.";
             let x = r.left() + (width + 6.) * i as f32;
             let bar = rect(x, r.bottom() - 6., width, 3.);
             let meter = press(ui, rect(x, r.top(), width, r.height()), name).on_hover_text(tip);
@@ -395,7 +407,7 @@ impl Studio {
         }
         sliders(ui, self, &[Stretch, SplitForce, Cohesion]);
         ui.label(
-            RichText::new("Tap a meter to split one body. Drag the scene to orbit.")
+            RichText::new("Tap a body to split it. Drag the scene to orbit.")
                 .color(DIM)
                 .size(12.),
         );
@@ -467,7 +479,9 @@ impl Studio {
                 .on_hover_text("Enable route");
                 let pick = rect(row.left() + 30., row.top(), row.width() - 60., 30.);
                 let mut text = format!("{}    /    {}", SIGNALS[route.source], route.target.name());
-                if route.petal_id().is_some() {
+                if let Some(names) = route.target.layer_names() {
+                    text = format!("{}    /    {}", SIGNALS[route.source], names[route.layer]);
+                } else if route.petal_id().is_some() {
                     text.push_str(&format!(" #{}", route.petal));
                 } else if route.target == SplitChoir && route.voice > 0 {
                     text.push_str(&format!(" · {}", CHOIR[route.voice]));
@@ -514,8 +528,12 @@ impl Studio {
                     .height(320.)
                     .selected_text(r.target.name())
                     .show_ui(ui, |ui| {
-                        for &key in Target::KNOBS.iter().chain(Target::EVENTS) {
-                            if key == NextScene {
+                        for &key in [MandalaLayer, ChoirLayer]
+                            .iter()
+                            .chain(Target::KNOBS)
+                            .chain(Target::EVENTS)
+                        {
+                            if key == NextScene || key == Reaction {
                                 ui.separator();
                             }
                             if ui
@@ -528,6 +546,9 @@ impl Studio {
                         }
                     });
             });
+            if let Some(names) = r.target.layer_names() {
+                select(ui, "Layer", &mut r.layer, names);
+            }
             if r.target.crown().is_some() {
                 select(
                     ui,
@@ -585,6 +606,9 @@ impl Studio {
                 None,
             );
             let hint = match r.target {
+                MandalaLayer if !mandala => "Choose Cosmic Mandala in 3D for this route.",
+                ChoirLayer if !lava => "Choose Lava Choir in 3D for this route.",
+                MandalaLayer | ChoirLayer => "Depth adjusts the layer amount. Use Continuous to let this route control visibility from zero.",
                 Stretch | SplitForce | Cohesion | SplitChoir if !lava => "Choose Lava Choir in 3D for this route.",
                 SplitChoir => "Each rising edge splits the selected bodies. Allow time for the droplets to rejoin.",
                 Spacing | InnerFold | MiddleFold | OuterFold | FlyThrough if !mandala => {
@@ -618,11 +642,14 @@ impl Studio {
             .size(12.)
             .color(DIM),
         );
-        for row in 0..SIGNALS.len() / 2 {
+        for row in 0..SIGNALS.len().div_ceil(2) {
             let bounds = area(ui, 26.);
             let w = (bounds.width() - 14.) * 0.5;
             for col in 0..2 {
                 let i = row * 2 + col;
+                if i == SIGNALS.len() {
+                    break;
+                }
                 let r = rect(bounds.left() + (w + 14.) * col as f32, bounds.top(), w, 26.);
                 let response = press(ui, r, SIGNALS[i]).on_hover_text(HINTS[i]);
                 if response.clicked() {

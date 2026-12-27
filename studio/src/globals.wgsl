@@ -24,6 +24,8 @@ struct Globals {
     framing: vec4f,
     petals: array<vec4f,24>,
     liquid: vec4f,
+    // Presence, driven activity, burst progress, local motion clock.
+    layers: array<vec4f,8>,
 };
 @group(0) @binding(0) var<uniform> g: Globals;
 

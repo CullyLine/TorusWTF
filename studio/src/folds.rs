@@ -40,8 +40,8 @@ pub struct Crowns {
 // Partition the 36 logarithmic FFT bars at approximately 226 Hz and 2 kHz.
 // Opposite petals share a sub-band but favor different ends of it. Taking
 // the peak avoids dead bass petals where narrow bars fall between FFT bins.
-fn local_band(frame: &Frame, layer: usize, sector: usize) -> f32 {
-    let (start, count) = [(23, 13), (10, 13), (0, 10)][layer];
+fn local_band(frame: &Frame, source: usize, sector: usize) -> f32 {
+    let (start, count) = [(0, 10), (10, 13), (23, 13)][source];
     let pair = sector % 4;
     let lo = start + count * pair / 4;
     let hi = start + count * (pair + 1) / 4;
@@ -69,42 +69,49 @@ impl Crowns {
 
     /// Fold controls run from open (0) through cupped (0.5) to upright (1).
     /// Each output packs azimuth, hinge angle, tip bend and local light level.
-    /// Crown order runs from the inner treble petals to the outer bass petals.
-    pub fn step(&mut self, dt: f32, frame: &Frame, fold: [f32; 24]) -> [[f32; 4]; 24] {
-        let t = frame.screen[2];
-        let [kicks, snares, bass, mids] = frame.travel;
+    /// The two primary crowns surround a separately driven middle crown.
+    pub fn step(
+        &mut self,
+        dt: f32,
+        frame: &Frame,
+        fold: [f32; 24],
+        sources: [usize; 2],
+    ) -> [[f32; 4]; 24] {
         let twist = frame.tuning[1] - 0.5;
+        let primary = frame.layers[0][3];
+        let secondary = frame.layers[1][3];
         let spin = [
-            0.16 * t + 0.20 * snares + 0.16 * mids - 0.62 * twist,
-            0.5 * FRAC_PI_4 - 0.10 * t - 0.17 * mids - 0.11 * kicks,
-            0.058 * t + 0.12 * bass + 0.14 * kicks + 0.62 * twist,
+            0.18 * primary - 0.62 * twist,
+            0.5 * FRAC_PI_4 - 0.15 * secondary,
+            0.092 * primary + 0.62 * twist,
         ];
-        let hits = [frame.beat[1], frame.beat[0], frame.audio[3]];
-        let accent = [frame.mood[3], frame.mood[2], frame.audio[0]];
         let dt = dt.clamp(0., 0.1);
         std::array::from_fn(|id| {
             let layer = id / 8;
             let sector = id % 8;
             let phase = sector as f32 * FRAC_PI_4;
             let blade = &mut self.blades[id];
-            let tone = local_band(frame, layer, sector);
-            let body = frame.audio[2 - layer];
-
-            // Alternating pairs lead the percussion, then pass the emphasis
-            // around the ring. The spectrum breaks this symmetry note by note.
-            let wave = (2. * phase + 0.78 * t + layer as f32 * 2.1).sin();
-            let hit = hits[layer] * (0.78 + 0.27 * wave);
-            let level = 0.62 * tone + 0.24 * body + 0.22 * accent[layer] + 0.7 * hit;
+            let group = usize::from(layer == 1);
+            let source = sources[group];
+            let [_, drive, _, t] = frame.layers[group];
+            // Only subdivide the spectrum when this group actually listens
+            // to a band. A remap to a hit or voice must silence the old band.
+            let wave = (2. * phase + 0.88 * t + layer as f32 * 2.1).sin();
+            let tone = if source < 3 {
+                drive * (0.50 + 0.71 * local_band(frame, source, sector).min(1.2))
+            } else {
+                drive * (0.88 + 0.24 * wave)
+            };
+            let level = tone * (1. + 0.19 * wave);
             let decay = [0.060, 0.105, 0.155][layer] + 0.007 * sector as f32;
             blade.energy = level.max(blade.energy * (-dt / decay).exp()).min(1.5);
 
-            // Hats curl the small front petals. The midrange follows voices
-            // and snaps open on snares. Kicks unfurl the heavy outer crown.
+            // Counter-fold at different rates. The explicit per-petal
+            // modulation routes remain additive to the selected motion.
             let home = fold[id].clamp(0., 2.);
             let pose = home * (0.19 + 0.87 * home);
-            let strength = 0.17 * body + 0.56 * tone + [0.11, 0.39, 0.20][layer] * accent[layer];
-            let strike = [0.74, -0.86, -1.30][layer] * hit;
-            let goal = pose + 0.12 * wave + strength + strike - 0.34 * frame.mood[1];
+            let reach = [0.78, 0.7, -0.84][layer] * (0.92 + 0.24 * wave);
+            let goal = pose + 0.12 * wave + reach * tone;
             let rate = [46., 32., 24.][layer] * (1. + 0.17 * (phase + 0.4).cos());
             let root = blade
                 .root
@@ -134,42 +141,30 @@ mod tests {
         let mut frame = Frame::default();
         let mut played = Crowns::default();
         let mut quiet = Crowns::default();
+        frame.layers[0] = [1., 1., 0., 0.];
+        let b = quiet.step(0.08, &frame, [0.5; 24], [2, 1]);
         frame.bars[5][3] = 1.; // First treble bar
-        let a = played.step(0.08, &frame, [0.5; 24]);
-        let b = quiet.step(0.08, &Frame::default(), [0.5; 24]);
+        let a = played.step(0.08, &frame, [0.5; 24], [2, 1]);
         assert!(a[0][1] > a[4][1] + 0.15);
         assert!(a[4][1] > b[4][1] + 0.1);
         for id in 0..24 {
-            if id != 0 && id != 4 {
+            if !matches!(id, 0 | 4 | 16 | 20) {
                 assert_eq!(a[id], b[id]);
             }
         }
     }
 
     #[test]
-    fn percussion_addresses_distinct_crowns() {
-        let quiet = Crowns::default().step(0.08, &Frame::default(), [0.5; 24]);
-        for layer in 0..3 {
-            let mut frame = Frame::default();
-            match layer {
-                0 => frame.beat[1] = 1.,
-                1 => frame.beat[0] = 1.,
-                _ => frame.audio[3] = 1.,
-            }
-            let struck = Crowns::default().step(0.08, &frame, [0.5; 24]);
-            for id in 0..24 {
-                if id / 8 == layer {
-                    let change = struck[id][1] - quiet[id][1];
-                    assert!(if layer == 0 {
-                        change > 0.2
-                    } else {
-                        change < -0.2
-                    });
-                } else {
-                    assert_eq!(struck[id], quiet[id]);
-                }
-            }
-        }
+    fn remapped_percussion_only_folds_the_chosen_group() {
+        let mut frame = Frame::default();
+        let rest = Crowns::default().step(0.08, &frame, [0.5; 24], [4, 5]);
+        frame.layers[1] = [1., 1., 0., 0.];
+        frame.bars = [[1.; 4]; 9];
+        frame.audio = [1.; 4];
+        let struck = Crowns::default().step(0.08, &frame, [0.5; 24], [4, 5]);
+        assert_eq!(rest[..8], struck[..8]);
+        assert_eq!(rest[16..], struck[16..]);
+        assert!(struck[9][1] > rest[9][1] + 0.2);
     }
 
     #[test]
@@ -178,10 +173,11 @@ mod tests {
         let mut frame = Frame::default();
         for i in 0..240 {
             let level = if i % 4 < 2 { 1.6 } else { 0. };
+            frame.layers = [[1., level, 0., i as f32 * 0.03]; 8];
             frame.audio = [level; 4];
             frame.beat = [level; 4];
             frame.bars = [[level; 4]; 9];
-            for [_, hinge, bend, light] in crowns.step(1. / 30., &frame, [level; 24]) {
+            for [_, hinge, bend, light] in crowns.step(1. / 30., &frame, [level; 24], [0, 1]) {
                 assert!((-0.60..=1.23).contains(&hinge));
                 assert!((-0.45..=0.45).contains(&bend));
                 assert!(hinge + bend <= 1.45001);
@@ -189,7 +185,7 @@ mod tests {
             }
         }
         crowns.clear_audio();
-        for petal in crowns.step(0., &Frame::default(), [0.5; 24]) {
+        for petal in crowns.step(0., &Frame::default(), [0.5; 24], [0, 1]) {
             assert_eq!(petal[3], 0.);
         }
     }

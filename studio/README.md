@@ -6,29 +6,52 @@ The standalone Rust visualizer builds as a Windows application and a static WebA
 
 Select **Play demo** or **Open audio**. Use **Mic** for live input. On Windows, **System** listens to the default output mix. In a supported browser, **Tab audio** opens the screen picker. Pick a tab and enable audio sharing. Capture audio is analyzed locally and never monitored through the speakers.
 
+## Mix individual layers
+
+Open [Cosmic Mandala](https://beta.torus.wtf/#cosmic-mandala) or [Lava Choir](https://beta.torus.wtf/#lava-choir). Both links start a fresh performance and leave your saved look available under **Restore**. In either 3D scene, press **L** or select **Layers**. Each scene has its own mix.
+
+Use the eye to mute a layer, drag its percentage to mix it, or double-click to type up to 200%. Click the triangle to preview a hit even in silence. Select a name to open that layer. **Solo** isolates it until you leave its editor. The background, camera and screen effects remain active. **Reset** restores that layer’s settings. **Reset layers** restores all eight for the current scene.
+
+Choose a **Signal** and watch the input marker on **Threshold**. Move the threshold just above the quieter sounds you want to ignore. Use **Attack** to soften the start and **Release** to set how long the response lasts.
+
+- **Continuous** keeps the layer visible. The signal drives its movement.
+- **Reveal** brings it into view while the signal is strong and fades it out when the signal falls.
+- **Burst** plays a single event when the signal crosses the threshold. A held note won't repeat it. Let the event finish and the signal fall before triggering another.
+
+| Cosmic Mandala | Signal | Lava Choir | Signal |
+| --- | --- | --- | --- |
+| Primary petals | Bass | Molten core | Bass |
+| Secondary petals | Mids | Tendrils | Mids |
+| Sacred geometry | Voice | Satellite droplets | Kick |
+| Orbiting particles | Hi-hat | Micro droplets | Hi-hat |
+| Energy rings | Kick | Internal filaments | Voice |
+| Filaments | Harmony | Shockwaves | Snare |
+| Celestial halo | Swell | Gravity field | Tension |
+| Fractal blooms | Drop | Supernova | Drop |
+
+For a second signal, select **+ Modulate amount** in a layer. For example, set **Fractal blooms** to **Continuous** with **Amount** at 0%. Add a route, choose **Snare** and **Pulse**, then raise depth to 100%. The blooms appear on snare hits while the original signal controls their movement. Save your look to keep both mixes and the extra routes.
+
 ## Fly through Cosmic Mandala
 
 Select **Scene → Cosmic Mandala → 3D**. Drag across the scene to orbit, then release to ease back to the camera path. Press **D** or click **Fly through** for one continuous pass through all three openings. The camera arrives at a second instance of the same flower. **Classic** recalls the previous flat Mandala.
 
 **Auto flight** is on by default. Cinematic holds a wider view between passes. Dive launches more often. Turn Auto flight off to cue each pass yourself or add a **Drop → Fly through** route. A new cue during a flight is ignored. Camera speed affects timing within a bounded range so a slowdown can’t strand the camera between rings.
 
-Each of the 24 petals has a spring at the hinge and a flexible tip. The inner petals curl on hats, the middle crown follows voice and opens on snares, and the outer petals cup on sustained bass and unfurl on kicks. Each listens to a different mix of nearby frequencies. **Layer spacing** changes the distance between crowns.
+Each of the 24 petals has a spring at the hinge and a flexible tip. **Primary petals** moves the inner and outer crowns in opposing directions. **Secondary petals** controls the middle crown. **Layer spacing** changes the distance between crowns.
 
 In **Modulation**, select **Inner fold**, **Middle fold** or **Outer fold** as the target. Choose **All eight** or a single numbered petal. A pale edge marks the selected petal while editing. Its number stays with it as the crown rotates. Positive depth curls the petal toward the camera. Negative depth opens it. For example, try Voice on middle petal 2 at +35% and Snare on middle petal 6 at −45% with Pulse. A single-petal route adds to the crown’s current setting.
 
 ## Play Lava Choir in 3D
 
-[Open the Ember look in the beta](https://beta.torus.wtf/#lava-choir). This link starts a fresh performance and leaves your saved look available under **Restore**.
-
 Choose **Scene → Lava Choir → 3D** and drag across the scene to orbit. Try the **Ember** palette with **Cinematic** motion. The camera leaves room for the droplets to separate at the default zoom. **Classic** returns to the earlier spring animation.
 
-Four soft bodies share a smooth surface wherever they touch. Bass stretches the heaviest body and kicks pull it apart. Mids and snare move the second, highs and hats move the smallest, and swells and estimated vocal peaks shape the slowest. Each droplet keeps moving after the attack, then rejoins the core. Tap a meter to split that body, or press **B** to cue all four, even in silence.
+Four soft bodies share a smooth surface wherever they touch. **Molten core** controls the main mass, **Tendrils** stretches its necks and **Satellite droplets** pulls the bodies apart. Each droplet keeps moving after the attack, then rejoins the core. With Satellite droplets enabled and above 0%, tap a body meter to split that body or press **B** to cue all four, even in silence.
 
 **Stretch** lengthens the necks. **Split force** sets how hard the music pulls droplets away. **Cohesion** increases the pull back toward the center. All three accept modulation. To cue a split from a different signal, choose **Modulation → Split choir** and set **Body** to one voice or **All four**. A cue gives that body about one second of motion to split and return before another cue can fire. Speed affects this interval.
 
 ## Shape a performance
 
-- **Scene** opens on Cosmic Mandala. Eightfold crowns counter-rotate over the nebula. Bass pushes the outside crown, midrange and highs unfold inner petals, snare changes the turn, and hats light the tips. Try Flow Field, Torus Field, Volumetric Waveform, Tunnel, Lava Choir, Plasma Globe, Helix, Bloom or Vortex. Wave height appears on the waveform scene.
+- **Scene** opens on Cosmic Mandala. Eightfold crowns counter-rotate over the nebula. Open Layers to edit individual elements. Try Flow Field, Torus Field, Volumetric Waveform, Tunnel, Lava Choir, Plasma Globe, Helix, Bloom or Vortex. Wave height appears on the waveform scene.
 - **Style** controls the screen effect, brightness, glow, hue, camera, background and accents. Choose Still, Drift, Orbit, Dive, Cinematic or Flow for the camera. Nebula, Starfield, Aurora and Glow each have their own light and speed controls. Select None for a black backdrop.
 - **Modulation** supports twelve independent routes. Choose a route, then pick a signal from the menu or click a live meter. Hover over a meter for its meaning. A checked route is active. Click the cross to remove it.
 - **Double-click a number** to type beyond its slider range, then press Enter. For example, type 325 for 325% Reactivity. Numeric limits are shown on hover. Positive or negative depth adds to the base value. A depth of 50% adds up to 0.5× on a speed control or 50 percentage points on a percent control. Routed controls show a live value and a moving marker.
@@ -43,7 +66,7 @@ Four soft bodies share a smooth surface wherever they touch. Bass stretches the 
 | Kick | Zoom | Pulse | Set depth to 12%, threshold to 60% and release to 0.18 s for a short camera punch. |
 | Snare | Emitter burst | Pulse | A 100% depth with a 0.3 s release sends particles out on snare accents. |
 | Tension | Brightness | Soft | Try −20% depth to dim a build-up. |
-| Drop | Split choir | Threshold crossing | Choose All four to scatter the droplets. Try Snare with the Highs body for a smaller accent. |
+| Drop | Split choir | Threshold crossing | Choose All four to scatter the droplets. Try Snare with Body 3 for a smaller accent. |
 | Drop | Next shot | Threshold crossing | A crossing cuts to a new camera position. Cooldown limits repeat cuts. |
 
 Linear follows the input, Soft lifts quiet sounds, and Sharp favors peaks. Gate stays open while the signal is high. Pulse fires once on the rising edge. Release is the time for the envelope to fall to about 37% without new input. The scene, palette, style and shot actions use threshold and cooldown directly.
@@ -52,6 +75,7 @@ Linear follows the input, Soft lifts quiet sounds, and Sharp favors peaks. Gate 
 | --- | --- |
 | Space | Start the demo, play or pause a file, or stop capture |
 | Left and right arrows | Change scene |
+| L | Toggle Layers in 3D Cosmic Mandala or Lava Choir |
 | D | Fly through the 3D Mandala |
 | B | Split all four bodies in 3D Lava Choir |
 | F | Full screen |
@@ -78,4 +102,4 @@ The beta uses a separate Vercel project with `studio` as the root. The framework
 
 ## Scope
 
-The analyzer combines a 2,048-sample FFT with recent level, onset and rhythm history for 22 signals. Voice, instrument and phrase labels are acoustic estimates. Gather and Echo need a regular beat, and Drop needs a preceding build. Low display frame rates can miss very short hits. It has no full song analysis, video encoding or separate Projector window yet. It exports stills. Device capture depends on browser and operating system support.
+The analyzer combines a 2,048-sample FFT with recent level, onset and rhythm history for 23 signals. Voice, instrument, Harmony and phrase labels are acoustic estimates from the mix. Sounds with overlapping frequencies can activate the same signal. Gather and Echo need a regular beat, and Drop needs a preceding build. Low display frame rates can miss very short hits. It has no full song analysis, video encoding or separate Projector window yet. It exports stills. Device capture depends on browser and operating system support.

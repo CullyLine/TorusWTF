@@ -76,6 +76,9 @@ impl Flight {
         let slope = focal / 0.93;
         let mut bound: f32 = 0.;
         for [x, y, z, r] in frame.bodies {
+            if r <= 0. {
+                continue;
+            }
             let dot = |axis: [f32; 4]| x * axis[0] + y * axis[1] + z * axis[2];
             let span = dot(frame.right).abs().max(dot(frame.up).abs());
             bound = bound.max(span * slope + (r + 0.015) * slope.hypot(1.) - dot(frame.forward));

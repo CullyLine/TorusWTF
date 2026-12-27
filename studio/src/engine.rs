@@ -2,6 +2,7 @@
 //! Camera, particles and winding phases integrate velocity, never time * speed.
 use crate::{
     analysis::{COUNT, N},
+    layers,
     look::*,
     render::Frame,
     softbody::Choir,
@@ -23,6 +24,7 @@ impl Envelope {
                 || r.curve != route.curve
                 || r.petal != route.petal
                 || r.voice != route.voice
+                || r.layer != route.layer
         }) {
             *self = Self::default();
         }
@@ -70,12 +72,34 @@ pub struct Engine {
     choir: Choir,
     pub liquid: crate::liquid::Liquid,
     orbit: f32,
+    spatial_time: f32,
+    layer_scene: Option<Target>,
+    mixer: layers::Mixer,
+    pub solo: Option<usize>,
+    pub preview: Option<usize>,
+    pub layer_amounts: [f32; layers::COUNT],
+    pub presence: [f32; layers::COUNT],
     crowns: crate::folds::Crowns,
     pub flight: crate::flight::Flight,
 }
 
 impl Engine {
+    pub fn reset_layer(&mut self, id: usize) {
+        self.mixer.reset_layer(id);
+        if self.preview == Some(id) {
+            self.preview = None;
+        }
+    }
+
+    pub fn reset_layers(&mut self) {
+        self.solo = None;
+        self.preview = None;
+        self.mixer.clear_audio();
+    }
+
     pub fn clear_audio(&mut self) {
+        self.mixer.clear_audio();
+        self.preview = None;
         self.liquid.clear_audio();
         self.crowns.clear_audio();
         self.routes = Default::default();
@@ -84,6 +108,7 @@ impl Engine {
 
     fn apply_routes(&mut self, look: &mut Look, dt: f32) -> [f32; 24] {
         let mut offsets = [0.; 24];
+        let mut layer_delta = [[0.; layers::COUNT]; 2];
         let mut k = look.knobs;
         for (env, slot) in self.routes.iter_mut().zip(look.routes) {
             let Some(route) = slot.filter(|r| r.enabled) else {
@@ -93,6 +118,8 @@ impl Engine {
             let (delta, edge) = env.follow(route, self.signals[route.source], dt);
             if let Some(id) = route.petal_id() {
                 offsets[id] += delta;
+            } else if route.target.layer_names().is_some() {
+                layer_delta[usize::from(route.target == Target::ChoirLayer)][route.layer] += delta;
             } else if !route.target.event() {
                 *route.target.knob(&mut k) += delta;
             } else if edge {
@@ -127,6 +154,11 @@ impl Engine {
             let v = target.knob(&mut k);
             *v = v.clamp(target.floor(), target.range().2);
         }
+        // Scene changes are actions too. Choose the final scene's bank
+        // after every route has run, independent of the order of the slots.
+        let delta = layer_delta[usize::from(look.scene == LAVA)];
+        self.layer_amounts =
+            std::array::from_fn(|i| (look.layers()[i].amount + delta[i]).clamp(0., 2.));
         self.live = k;
         std::array::from_fn(|id| folds[id / 8] + offsets[id])
     }
@@ -262,17 +294,42 @@ impl Engine {
         for (slot, &value) in frame.bars.iter_mut().flatten().zip(bars) {
             *slot = drive(value, k.intensity);
         }
+        if self.layer_scene != look.layer_target() {
+            self.solo = None;
+            self.preview = None;
+            self.mixer = Default::default();
+            self.layer_scene = look.layer_target();
+        }
+        if look.spatial() {
+            // Keep unrelated hits out of geometry and its clocks. Camera,
+            // backdrop and screen effects retain their separate modulation.
+            self.spatial_time += elapsed;
+            frame.screen[2] = self.spatial_time;
+            let mut settings = *look.layers();
+            for (layer, amount) in settings.iter_mut().zip(self.layer_amounts) {
+                layer.amount = amount;
+            }
+            frame.layers =
+                self.mixer
+                    .step(dt, &settings, &signals, k, self.solo, self.preview.take());
+            self.presence = std::array::from_fn(|i| {
+                let channel = usize::from(settings[i].mode == layers::Mode::Continuous);
+                frame.layers[i][channel]
+            });
+        }
         if look.lava_3d() {
+            // Manual splits can launch a dormant satellite, but cannot
+            // override a mute, a zero amount or a different solo layer.
+            if look.lava_layers[2].enabled && self.solo.is_none_or(|i| i == 2) {
+                frame.framing[3] = self.layer_amounts[2];
+            }
             // Accumulate angular travel so range modulation cannot multiply
             // a long-running clock and fling the camera around the choir.
             self.orbit += dt * k.camera_speed * k.travel;
             frame.eye[3] = self.orbit + self.shot * k.travel;
-            frame.bodies = self.liquid.step(
-                elapsed,
-                self.motion,
-                &frame,
-                [k.stretch, k.split_force, k.cohesion],
-            );
+            frame.bodies =
+                self.liquid
+                    .step(elapsed, &frame, [k.stretch, k.split_force, k.cohesion]);
             frame.liquid = self.liquid.levels();
             self.flight.orbit_choir(dt, look, k, &mut frame);
         } else {
@@ -281,8 +338,15 @@ impl Engine {
                 frame.bodies = self.choir.step(elapsed, self.motion, audio, beat);
             }
             if look.mandala_3d() {
-                frame.petals = self.crowns.step(dt, &frame, folds);
-                self.flight.update(dt, look, k, &mut frame);
+                frame.petals = self.crowns.step(
+                    dt,
+                    &frame,
+                    folds,
+                    [look.flower_layers[0].source, look.flower_layers[1].source],
+                );
+                let mut camera = *look;
+                camera.manual_flight |= self.solo.is_some();
+                self.flight.update(dt, &camera, k, &mut frame);
             } else {
                 self.flight = Default::default();
             }
@@ -294,6 +358,64 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn layer_amount_can_grow_from_zero_without_changing_a_different_scene() {
+        let mut e = Engine::default();
+        let mut look = Look::default();
+        look.flower_layers[2].amount = 0.;
+        look.flower_layers[2].mode = layers::Mode::Continuous;
+        look.routes[2] = Some(Route {
+            layer: 2,
+            ..Route::new(11, Target::MandalaLayer, 0.8)
+        });
+        look.routes[3] = Some(Route {
+            layer: 2,
+            ..Route::new(11, Target::ChoirLayer, -0.6)
+        });
+        let mut signals = [0.; COUNT];
+        let quiet = e.frame(&mut look, 0.016, signals, &[0.; N], &[0.; 36]);
+        assert_eq!(quiet.layers[2][0], 0.);
+        signals[11] = 0.5;
+        for _ in 0..30 {
+            let frame = e.frame(&mut look, 0.016, signals, &[0.; N], &[0.; 36]);
+            assert_eq!(frame.layers[2][0], 0.4);
+            assert_eq!(frame.layers[0][1], 0.);
+        }
+        assert_eq!(look.flower_layers[2].amount, 0.);
+        e.solo = Some(2);
+        look.scene = LAVA;
+        let frame = e.frame(&mut look, 0.016, signals, &[0.; N], &[0.; 36]);
+        assert_eq!(e.solo, None);
+        assert_eq!(e.layer_amounts[2], 0.7);
+        assert_eq!(
+            frame.layers[2][0], 0.,
+            "a routed amount still respects the kick gate"
+        );
+        assert_eq!(frame.layers[0][0], 1.);
+    }
+
+    #[test]
+    fn unrelated_percussion_does_not_move_the_base_object() {
+        for scene in [MANDALA, LAVA] {
+            let mut quiet = Engine::default();
+            let mut played = Engine::default();
+            let mut look = Look {
+                scene,
+                camera: 0,
+                ..Default::default()
+            };
+            let mut signals = [0.; COUNT];
+            signals[5] = 1.;
+            for _ in 0..15 {
+                let a = quiet.frame(&mut look, 0.02, [0.; COUNT], &[0.; N], &[0.; 36]);
+                let b = played.frame(&mut look, 0.02, signals, &[0.; N], &[1.; 36]);
+                assert!(b.layers[3][0] > 0.);
+                assert_eq!(a.petals, b.petals);
+                assert_eq!(a.bodies, b.bodies);
+            }
+        }
+    }
+
     #[test]
     fn individual_route_moves_only_its_petal_and_combines_with_crown() {
         let mut e = Engine::default();

@@ -1,6 +1,6 @@
 //! Multisampled 3D scene. The other visualizers retain their single-pass
 //! pipelines and allocate no depth or multisample attachments.
-use super::{wgpu, FORMAT};
+use super::{wgpu, Frame, FORMAT};
 
 pub(super) const SOURCE: &str = concat!(
     include_str!("../globals.wgsl"),
@@ -13,7 +13,9 @@ pub(super) const SOURCE: &str = concat!(
     "\n",
     include_str!("../petals.wgsl"),
     "\n",
-    include_str!("../orrery.wgsl")
+    include_str!("../orrery.wgsl"),
+    "\n",
+    include_str!("../mandala_accents.wgsl")
 );
 const SAMPLES: u32 = 4;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
@@ -56,6 +58,7 @@ pub(super) struct Mandala {
     rings: wgpu::RenderPipeline,
     sparks: wgpu::RenderPipeline,
     silk: wgpu::RenderPipeline,
+    accents: wgpu::RenderPipeline,
     group: wgpu::BindGroup,
 }
 
@@ -128,6 +131,7 @@ impl Mandala {
                 }),
                 multisample: wgpu::MultisampleState {
                     count: SAMPLES,
+                    alpha_to_coverage_enabled: solid,
                     ..Default::default()
                 },
                 multiview: None,
@@ -140,6 +144,7 @@ impl Mandala {
             rings: pipeline("orrery_vs", "orrery_fs", true, false),
             sparks: pipeline("spark_vs", "spark_fs", false, true),
             silk: pipeline("silk_vs", "silk_fs", false, true),
+            accents: pipeline("accent_vs", "accent_fs", false, true),
             group,
         }
     }
@@ -149,8 +154,7 @@ impl Mandala {
         encoder: &mut wgpu::CommandEncoder,
         dest: &wgpu::TextureView,
         targets: &Targets,
-        particles: bool,
-        flight: f32,
+        frame: &Frame,
     ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Torus • Cosmic Mandala"),
@@ -177,18 +181,41 @@ impl Mandala {
         pass.draw(0..3, 0..1);
         // Keep the next scene out of the side view until we enter the
         // aperture. After the exit the original flower is behind the camera.
+        let flight = frame.bloom[1];
         let start = u32::from(flight > 0.84);
         let end = 1 + u32::from(flight > 0.24);
-        pass.set_pipeline(&self.petals);
-        pass.draw(0..8 * 12 * 6, start * 24..end * 24);
-        pass.set_pipeline(&self.rings);
-        pass.draw(0..20736, start * 3..end * 3);
-        pass.set_pipeline(&self.silk);
-        pass.draw(0..48 * 6, start * 48..end * 48);
-        if (0.34..0.94).contains(&flight) {
-            pass.draw(0..48 * 6, 96..144);
+        let visible = |id: usize| frame.layers[id][0] > 0.;
+        // The outer and inner petals share the first layer. Each crown
+        // owns its metalwork so hiding it leaves no depth-only silhouettes.
+        for copy in start..end {
+            for crown in 0..3 {
+                if visible(usize::from(crown == 1)) {
+                    let ring = copy * 3 + crown;
+                    pass.set_pipeline(&self.petals);
+                    pass.draw(0..8 * 12 * 6, ring * 8..ring * 8 + 8);
+                    pass.set_pipeline(&self.rings);
+                    pass.draw(0..20736, ring..ring + 1);
+                }
+            }
         }
-        if particles {
+        pass.set_pipeline(&self.accents);
+        for copy in start..end {
+            let base = copy * 11;
+            // Three sheets and eight smaller rosettes at the outer tips.
+            for (id, first, last) in [(2, 0, 1), (4, 1, 2), (6, 2, 3), (7, 3, 11)] {
+                if visible(id) {
+                    pass.draw(0..6, base + first..base + last);
+                }
+            }
+        }
+        if visible(5) {
+            pass.set_pipeline(&self.silk);
+            pass.draw(0..48 * 6, start * 48..end * 48);
+            if (0.34..0.94).contains(&flight) {
+                pass.draw(0..48 * 6, 96..144);
+            }
+        }
+        if visible(3) && frame.detail[0] + frame.accents[2] > 0. {
             pass.set_pipeline(&self.sparks);
             pass.draw(0..6, start * 960..end * 960);
         }
