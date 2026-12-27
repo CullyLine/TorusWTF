@@ -5,8 +5,6 @@ use super::{wgpu, Frame, FORMAT};
 pub(super) const SOURCE: &str = concat!(
     include_str!("../globals.wgsl"),
     "\n",
-    include_str!("../orbit.wgsl"),
-    "\n",
     include_str!("../background.wgsl"),
     "\n",
     include_str!("../mandala.wgsl"),

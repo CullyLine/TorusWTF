@@ -1,7 +1,7 @@
 //! A short mixer for playing live. Selecting a row opens just that
 //! element's envelope, without putting 8 sets of sliders on the main page.
 use super::*;
-use crate::layers::{self, Layer, Mode};
+use crate::layers::{Layer, Mode};
 
 const TINT: Color32 = Color32::from_rgb(191, 157, 255);
 const GOLD: Color32 = Color32::from_rgb(255, 186, 114);
@@ -129,27 +129,35 @@ impl Studio {
         let Some(target) = self.look.layer_target() else {
             return;
         };
-        let names = target.layer_names().unwrap();
-        let defaults = if self.look.lava_3d() {
-            layers::lava()
-        } else {
-            layers::flower()
-        };
-        if let Some(id) = self.editing_layer {
-            ui.push_id((target.name(), id), |ui| {
-                self.layer_detail(ui, id, names[id], defaults[id], target)
-            });
-            return;
+        let scene = self.look.scene;
+        let preset = &PRESETS[scene];
+        let names = &preset.names;
+        let defaults = &preset.defaults;
+        if let Some((edited, id)) = self.editing_layer {
+            if edited == scene {
+                ui.push_id((scene, id), |ui| {
+                    self.layer_detail(ui, id, names[id], defaults[id], target)
+                });
+                return;
+            }
+            // A scene cut can also come from a modulation route or shortcut.
+            self.open_layers(true);
         }
         let r = area(ui, 26.);
-        mono(
-            ui,
-            r.left_center(),
-            Align2::LEFT_CENTER,
-            &SCENES[self.look.scene].to_uppercase(),
-            11.5,
-            ICE,
-        );
+        let choice = rect(r.left(), r.top(), r.width() - 100., 26.);
+        let mut picker = ui.new_child(UiBuilder::new().max_rect(choice));
+        ComboBox::from_id_salt("layer preset")
+            .width(choice.width())
+            .selected_text(RichText::new(SCENES[scene]).color(ICE))
+            .show_ui(&mut picker, |ui| {
+                for (i, name) in SCENES.iter().enumerate() {
+                    ui.selectable_value(&mut self.look.scene, i, *name);
+                }
+            });
+        if self.look.scene != scene {
+            self.open_layers(self.look.layer_target().is_some());
+            return;
+        }
         let reset = rect(r.right() - 90., r.top(), 90., 25.);
         let restore = press(ui, reset, "Reset layers")
             .on_hover_text("Restore this scene’s eight layer settings");
@@ -162,18 +170,18 @@ impl Studio {
             if restore.hovered() { ICE } else { DIM },
         );
         if restore.clicked() {
-            *self.look.layers_mut() = defaults;
+            *self.look.layers_mut() = *defaults;
             self.engine.reset_layers();
         }
         for (id, name) in names.iter().enumerate() {
             let presence = self.engine.presence[id];
             let (edit, audition) = ui
-                .push_id(id, |ui| {
+                .push_id((scene, id), |ui| {
                     mix_row(ui, &mut self.look.layers_mut()[id], name, presence)
                 })
                 .inner;
             if edit {
-                self.editing_layer = Some(id);
+                self.editing_layer = Some((scene, id));
             }
             if audition {
                 self.engine.preview = Some(id);

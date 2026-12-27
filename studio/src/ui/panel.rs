@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     analysis::{HINTS, SIGNALS},
+    catalog::PRESETS,
     look::{Curve, Route, Target, BACKGROUNDS, CAMERAS, SLOTS, STYLES},
 };
 use Target::*;
@@ -145,21 +146,21 @@ impl Studio {
         style.spacing.scroll.bar_width = 6.;
         style.spacing.scroll.floating_width = 3.;
         style.spacing.scroll.dormant_handle_opacity = 0.45;
-        if self.tab == 3 && !self.look.spatial() {
+        let layered = self.look.layer_target().is_some();
+        if self.tab == 3 && !layered {
             self.open_layers(false);
         }
         let mut tx = x;
-        let spatial = self.look.spatial();
         for (i, name, portion) in [
             (0, "Scene", 0.22),
             (3, "Layers", 0.236),
             (1, "Style", 0.20),
             (2, "Modulation", 0.344),
         ] {
-            if i == 3 && !spatial {
+            if i == 3 && !layered {
                 continue;
             }
-            let width = if spatial {
+            let width = if layered {
                 (len - 18.) * portion
             } else {
                 (len - 12.) * if i == 2 { 0.412 } else { 0.294 }
@@ -434,6 +435,7 @@ impl Studio {
     fn modulation(&mut self, ui: &mut Ui) {
         let mandala = self.look.mandala_3d();
         let lava = self.look.lava_3d();
+        let active = self.look.layer_target();
         let slots = &mut self.look.routes;
         if slots[self.editing_route].is_none() {
             self.editing_route = slots.iter().position(Option::is_some).unwrap_or(0);
@@ -479,14 +481,23 @@ impl Studio {
                 .on_hover_text("Enable route");
                 let pick = rect(row.left() + 30., row.top(), row.width() - 60., 30.);
                 let mut text = format!("{}    /    {}", SIGNALS[route.source], route.target.name());
-                if let Some(names) = route.target.layer_names() {
-                    text = format!("{}    /    {}", SIGNALS[route.source], names[route.layer]);
+                if let Some(scene) = route.target.layer_scene() {
+                    text = format!(
+                        "{}    /    {}",
+                        SIGNALS[route.source], PRESETS[scene].names[route.layer]
+                    );
                 } else if route.petal_id().is_some() {
                     text.push_str(&format!(" #{}", route.petal));
                 } else if route.target == SplitChoir && route.voice > 0 {
                     text.push_str(&format!(" · {}", CHOIR[route.voice]));
                 }
-                if press(ui, pick, "Edit route").clicked() {
+                let select_route = press(ui, pick, "Edit route");
+                let select_route = if let Some(scene) = route.target.layer_scene() {
+                    select_route.on_hover_text(SCENES[scene])
+                } else {
+                    select_route
+                };
+                if select_route.clicked() {
                     self.editing_route = i;
                 }
                 label(
@@ -495,7 +506,9 @@ impl Studio {
                     Align2::LEFT_CENTER,
                     &text,
                     13.,
-                    if !route.enabled {
+                    if !route.enabled
+                        || (route.target.layer_scene().is_some() && active != Some(route.target))
+                    {
                         DIM
                     } else if edit {
                         ICE
@@ -528,8 +541,14 @@ impl Studio {
                     .height(320.)
                     .selected_text(r.target.name())
                     .show_ui(ui, |ui| {
-                        for &key in [MandalaLayer, ChoirLayer]
-                            .iter()
+                        // A single menu item opens scene and layer pickers. New
+                        // assignments start on the scene being performed.
+                        let layer_target = if r.target.layer_scene().is_some() {
+                            r.target
+                        } else {
+                            PRESETS[self.look.scene].target
+                        };
+                        for &key in std::iter::once(&layer_target)
                             .chain(Target::KNOBS)
                             .chain(Target::EVENTS)
                         {
@@ -546,8 +565,10 @@ impl Studio {
                         }
                     });
             });
-            if let Some(names) = r.target.layer_names() {
-                select(ui, "Layer", &mut r.layer, names);
+            if let Some(mut scene) = r.target.layer_scene() {
+                select(ui, "Scene", &mut scene, &SCENES);
+                r.target = PRESETS[scene].target;
+                select(ui, "Layer", &mut r.layer, &PRESETS[scene].names);
             }
             if r.target.crown().is_some() {
                 select(
@@ -608,7 +629,8 @@ impl Studio {
             let hint = match r.target {
                 MandalaLayer if !mandala => "Choose Cosmic Mandala in 3D for this route.",
                 ChoirLayer if !lava => "Choose Lava Choir in 3D for this route.",
-                MandalaLayer | ChoirLayer => "Depth adjusts the layer amount. Use Continuous to let this route control visibility from zero.",
+                target if target.layer_scene().is_some() && active != Some(target) => "This route is active only while its scene is playing.",
+                target if target.layer_scene().is_some() => "Depth adjusts the layer amount. Use Continuous to let this route control visibility from zero.",
                 Stretch | SplitForce | Cohesion | SplitChoir if !lava => "Choose Lava Choir in 3D for this route.",
                 SplitChoir => "Each rising edge splits the selected bodies. Allow time for the droplets to rejoin.",
                 Spacing | InnerFold | MiddleFold | OuterFold | FlyThrough if !mandala => {

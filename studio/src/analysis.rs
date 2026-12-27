@@ -805,6 +805,45 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn demo_passage_activates_each_single_pass_layer_without_a_preview() {
+        use crate::{
+            catalog::PRESETS,
+            layers::{Mixer, COUNT as LAYERS},
+            look::{Knobs, LAVA, MANDALA},
+        };
+        let (pcm, rate) = demo_excerpt();
+        let mut analysis = Analysis::new();
+        let dt = 1. / 60.;
+        let song: Vec<_> = pcm
+            .windows(N)
+            .step_by(rate / 60)
+            .map(|chunk| analysis.process(chunk.try_into().unwrap(), rate as f32, dt))
+            .collect();
+        for (scene, preset) in PRESETS.iter().enumerate() {
+            if matches!(scene, MANDALA | LAVA) {
+                continue;
+            }
+            let mut mixer = Mixer::default();
+            let mut active = [0; LAYERS];
+            for signals in &song {
+                let frame = mixer.step(dt, &preset.defaults, signals, Knobs::default(), None, None);
+                for (frames, channels) in active.iter_mut().zip(frame) {
+                    *frames += usize::from(channels[1] > 0.10);
+                }
+            }
+            eprintln!("{} active frames {active:?}", preset.hash);
+            for (frames, name) in active.into_iter().zip(preset.names) {
+                assert!(
+                    frames > 5,
+                    "{} {name} active for just {frames} frames",
+                    preset.hash
+                );
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn demo_music_splits_and_rejoins_the_choir_without_manual_cues() {
         use crate::look::{Look, LAVA};
         let (pcm, rate) = demo_excerpt();

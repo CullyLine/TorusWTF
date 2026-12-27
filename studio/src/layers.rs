@@ -1,30 +1,9 @@
 //! Per-element controls and their independent performance envelopes.
-//! The two scenes share the same eight slots but keep their own settings.
+//! All scenes share the same eight slots but keep their own settings.
 use crate::{analysis, look::Knobs};
 use serde::{Deserialize, Serialize};
 
 pub const COUNT: usize = 8;
-pub const FLOWER_NAMES: [&str; COUNT] = [
-    "Primary petals",
-    "Secondary petals",
-    "Sacred geometry",
-    "Orbiting particles",
-    "Energy rings",
-    "Filaments",
-    "Celestial halo",
-    "Fractal blooms",
-];
-pub const LAVA_NAMES: [&str; COUNT] = [
-    "Molten core",
-    "Tendrils",
-    "Satellite droplets",
-    "Micro droplets",
-    "Internal filaments",
-    "Shockwaves",
-    "Gravity field",
-    "Supernova",
-];
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {
     Continuous,
@@ -54,7 +33,7 @@ pub struct Layer {
 }
 
 impl Layer {
-    fn new(
+    pub const fn new(
         source: usize,
         mode: Mode,
         amount: f32,
@@ -80,34 +59,6 @@ impl Layer {
             && (0.0..=3.0).contains(&self.attack)
             && (0.01..=10.0).contains(&self.release)
     }
-}
-
-pub fn flower() -> [Layer; COUNT] {
-    use Mode::*;
-    [
-        Layer::new(0, Continuous, 1., 0., 0.035, 0.24), // Bass
-        Layer::new(1, Reveal, 1., 0.49, 0.15, 0.47),    // Mids
-        Layer::new(10, Reveal, 0.9, 0.31, 0.14, 0.54),  // Voice
-        Layer::new(5, Burst, 0.95, 0.48, 0.02, 0.44),   // Hi-hat
-        Layer::new(3, Burst, 0.95, 0.50, 0.04, 0.90),   // Kick
-        Layer::new(22, Reveal, 0.9, 0.24, 0.12, 0.38),  // Harmony
-        Layer::new(7, Reveal, 0.7, 0.57, 0.55, 0.97),   // Swell
-        Layer::new(9, Burst, 1., 0.50, 0.15, 2.0),      // Drop
-    ]
-}
-
-pub fn lava() -> [Layer; COUNT] {
-    use Mode::*;
-    [
-        Layer::new(0, Continuous, 1., 0., 0.03, 0.22),  // Bass
-        Layer::new(1, Reveal, 1., 0.44, 0.11, 0.42),    // Mids
-        Layer::new(3, Burst, 1., 0.48, 0.025, 0.675),   // Kick
-        Layer::new(5, Burst, 0.82, 0.49, 0.02, 0.40),   // Hi-hat
-        Layer::new(10, Reveal, 0.96, 0.30, 0.12, 0.50), // Voice
-        Layer::new(4, Burst, 0.85, 0.55, 0.03, 0.85),   // Snare
-        Layer::new(8, Reveal, 1., 0.22, 0.26, 0.55),    // Tension
-        Layer::new(9, Burst, 1., 0.50, 0.10, 2.0),      // Drop
-    ]
 }
 
 #[derive(Default)]
@@ -251,12 +202,14 @@ impl Mixer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{catalog::PRESETS, look::LAVA};
 
     const QUIET: [f32; analysis::COUNT] = [0.; analysis::COUNT];
 
     #[test]
     fn defaults_have_one_resting_layer_and_seven_independent_accents() {
-        for settings in [flower(), lava()] {
+        for preset in &PRESETS {
+            let settings = preset.defaults;
             let mut mixer = Mixer::default();
             let rest = mixer.step(0.02, &settings, &QUIET, Knobs::default(), None, None);
             assert_eq!(rest[0][..3], [1., 0., 0.]);
@@ -278,7 +231,7 @@ mod tests {
 
     #[test]
     fn resetting_one_layer_keeps_other_bursts_in_flight_and_clocks_running() {
-        let settings = lava();
+        let settings = PRESETS[LAVA].defaults;
         let mut mixer = Mixer::default();
         let mut signals = QUIET;
         signals[settings[2].source] = 1.;
@@ -330,12 +283,12 @@ mod tests {
     #[test]
     fn fader_and_solo_preserve_progress_but_remapping_clears_a_burst() {
         let mut mixer = Mixer::default();
-        let mut settings = lava();
+        let mut settings = PRESETS[LAVA].defaults;
         let mut run = |layer: Layer, trigger, solo| {
             settings[2] = layer;
             mixer.step(0.05, &settings, &QUIET, Knobs::default(), solo, trigger)[2]
         };
-        let mut layer = lava()[2];
+        let mut layer = PRESETS[LAVA].defaults[2];
         layer.amount = 0.;
         assert_eq!(run(layer, Some(2), None)[..3], [0.; 3]);
         layer.amount = 1.;
@@ -353,24 +306,26 @@ mod tests {
     #[test]
     fn preview_auditions_every_mode_then_returns_to_rest() {
         let mut mixer = Mixer::default();
-        let settings = flower();
-        for (i, layer) in settings.iter().enumerate() {
-            let mut peak = 0_f32;
-            let mut current = [0.; 4];
-            for frame in 0..200 {
-                current = mixer.step(
-                    0.02,
-                    &settings,
-                    &QUIET,
-                    Knobs::default(),
-                    Some(i),
-                    (frame == 0).then_some(i),
-                )[i];
-                peak = peak.max(current[1]);
+        for preset in &PRESETS {
+            let settings = preset.defaults;
+            for (i, layer) in settings.iter().enumerate() {
+                let mut peak = 0_f32;
+                let mut current = [0.; 4];
+                for frame in 0..200 {
+                    current = mixer.step(
+                        0.02,
+                        &settings,
+                        &QUIET,
+                        Knobs::default(),
+                        Some(i),
+                        (frame == 0).then_some(i),
+                    )[i];
+                    peak = peak.max(current[1]);
+                }
+                assert!(peak >= layer.amount);
+                assert_eq!(current[1], 0.);
+                assert_eq!(current[0] > 0., layer.mode == Mode::Continuous);
             }
-            assert!(peak >= layer.amount);
-            assert_eq!(current[1], 0.);
-            assert_eq!(current[0] > 0., layer.mode == Mode::Continuous);
         }
     }
 }

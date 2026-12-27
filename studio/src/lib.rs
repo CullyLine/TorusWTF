@@ -1,5 +1,6 @@
 mod analysis;
 mod audio;
+mod catalog;
 mod engine;
 mod flight;
 mod folds;
@@ -32,7 +33,7 @@ pub struct Studio {
     engine: engine::Engine,
     tab: usize,
     editing_route: usize,
-    editing_layer: Option<usize>,
+    editing_layer: Option<(usize, usize)>,
     focus: bool,
     panel: bool,
     last_compact: Option<bool>,
@@ -52,15 +53,7 @@ impl Studio {
         let look = favorite.unwrap_or_default();
         // Open a shareable performance without modifying a saved look.
         #[cfg(target_arch = "wasm32")]
-        let look = match cc.integration_info.web_info.location.hash.as_str() {
-            "#lava-choir" => Look {
-                scene: look::LAVA,
-                palette: 1,
-                ..Look::default()
-            },
-            "#cosmic-mandala" => Look::default(),
-            _ => look,
-        };
+        let look = Look::from_hash(&cc.integration_info.web_info.location.hash).unwrap_or(look);
         Self {
             audio: host::Audio::new(),
             state: Status::default(),
@@ -141,7 +134,9 @@ impl eframe::App for Studio {
             if ctx.input(|i| i.key_pressed(Key::H)) {
                 self.focus = !self.focus;
             }
-            if self.look.spatial() && ctx.input(|i| i.key_pressed(Key::L) && !i.modifiers.any()) {
+            if self.look.layer_target().is_some()
+                && ctx.input(|i| i.key_pressed(Key::L) && !i.modifiers.any())
+            {
                 self.open_layers(self.tab != 3 || !self.panel);
                 self.panel = true;
                 self.focus = false;

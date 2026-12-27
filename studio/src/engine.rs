@@ -72,7 +72,7 @@ pub struct Engine {
     choir: Choir,
     pub liquid: crate::liquid::Liquid,
     orbit: f32,
-    spatial_time: f32,
+    layer_time: f32,
     layer_scene: Option<Target>,
     mixer: layers::Mixer,
     pub solo: Option<usize>,
@@ -108,7 +108,7 @@ impl Engine {
 
     fn apply_routes(&mut self, look: &mut Look, dt: f32) -> [f32; 24] {
         let mut offsets = [0.; 24];
-        let mut layer_delta = [[0.; layers::COUNT]; 2];
+        let mut layer_delta = [[0.; layers::COUNT]; SCENES.len()];
         let mut k = look.knobs;
         for (env, slot) in self.routes.iter_mut().zip(look.routes) {
             let Some(route) = slot.filter(|r| r.enabled) else {
@@ -118,8 +118,8 @@ impl Engine {
             let (delta, edge) = env.follow(route, self.signals[route.source], dt);
             if let Some(id) = route.petal_id() {
                 offsets[id] += delta;
-            } else if route.target.layer_names().is_some() {
-                layer_delta[usize::from(route.target == Target::ChoirLayer)][route.layer] += delta;
+            } else if let Some(scene) = route.target.layer_scene() {
+                layer_delta[scene][route.layer] += delta;
             } else if !route.target.event() {
                 *route.target.knob(&mut k) += delta;
             } else if edge {
@@ -156,7 +156,7 @@ impl Engine {
         }
         // Scene changes are actions too. Choose the final scene's bank
         // after every route has run, independent of the order of the slots.
-        let delta = layer_delta[usize::from(look.scene == LAVA)];
+        let delta = layer_delta[look.scene];
         self.layer_amounts =
             std::array::from_fn(|i| (look.layers()[i].amount + delta[i]).clamp(0., 2.));
         self.live = k;
@@ -300,11 +300,11 @@ impl Engine {
             self.mixer = Default::default();
             self.layer_scene = look.layer_target();
         }
-        if look.spatial() {
+        if self.layer_scene.is_some() {
             // Keep unrelated hits out of geometry and its clocks. Camera,
             // backdrop and screen effects retain their separate modulation.
-            self.spatial_time += elapsed;
-            frame.screen[2] = self.spatial_time;
+            self.layer_time += elapsed;
+            frame.screen[2] = self.layer_time;
             let mut settings = *look.layers();
             for (layer, amount) in settings.iter_mut().zip(self.layer_amounts) {
                 layer.amount = amount;
@@ -320,7 +320,7 @@ impl Engine {
         if look.lava_3d() {
             // Manual splits can launch a dormant satellite, but cannot
             // override a mute, a zero amount or a different solo layer.
-            if look.lava_layers[2].enabled && self.solo.is_none_or(|i| i == 2) {
+            if look.mixes.lava_layers[2].enabled && self.solo.is_none_or(|i| i == 2) {
                 frame.framing[3] = self.layer_amounts[2];
             }
             // Accumulate angular travel so range modulation cannot multiply
@@ -342,7 +342,10 @@ impl Engine {
                     dt,
                     &frame,
                     folds,
-                    [look.flower_layers[0].source, look.flower_layers[1].source],
+                    [
+                        look.mixes.flower_layers[0].source,
+                        look.mixes.flower_layers[1].source,
+                    ],
                 );
                 let mut camera = *look;
                 camera.manual_flight |= self.solo.is_some();
@@ -359,11 +362,43 @@ impl Engine {
 mod tests {
     use super::*;
     #[test]
+    fn scene_cuts_select_only_the_destination_mix_in_either_route_order() {
+        let mut look = Look {
+            scene: 0,
+            ..Default::default()
+        };
+        for (i, preset) in crate::catalog::PRESETS.iter().enumerate() {
+            look.mixes.get_mut(i)[0].amount = 0.;
+            look.routes[i] = Some(Route::new(1, preset.target, (i as f32 + 1.) * 0.1));
+        }
+        look.routes[SLOTS - 1] = Some(Route::new(21, Target::NextScene, 1.));
+        for _ in 0..2 {
+            let mut engine = Engine::default();
+            let mut signals = [0.; COUNT];
+            signals[1] = 1.;
+            for i in 0..SCENES.len() {
+                signals[21] = 0.;
+                engine.frame(&mut look, 0.25, signals, &[0.; N], &[0.; 36]);
+                engine.solo = Some(3);
+                engine.preview = Some(3);
+                signals[21] = 1.;
+                let frame = engine.frame(&mut look, 0.01, signals, &[0.; N], &[0.; 36]);
+                let next = (i + 1) % SCENES.len();
+                assert_eq!(look.scene, next);
+                assert_eq!(engine.solo, None);
+                assert_eq!(frame.layers[0][0], (next as f32 + 1.) * 0.1);
+                assert_eq!(frame.layers[3][0], 0.);
+            }
+            look.routes.reverse();
+        }
+    }
+
+    #[test]
     fn layer_amount_can_grow_from_zero_without_changing_a_different_scene() {
         let mut e = Engine::default();
         let mut look = Look::default();
-        look.flower_layers[2].amount = 0.;
-        look.flower_layers[2].mode = layers::Mode::Continuous;
+        look.mixes.flower_layers[2].amount = 0.;
+        look.mixes.flower_layers[2].mode = layers::Mode::Continuous;
         look.routes[2] = Some(Route {
             layer: 2,
             ..Route::new(11, Target::MandalaLayer, 0.8)
@@ -381,7 +416,7 @@ mod tests {
             assert_eq!(frame.layers[2][0], 0.4);
             assert_eq!(frame.layers[0][1], 0.);
         }
-        assert_eq!(look.flower_layers[2].amount, 0.);
+        assert_eq!(look.mixes.flower_layers[2].amount, 0.);
         e.solo = Some(2);
         look.scene = LAVA;
         let frame = e.frame(&mut look, 0.016, signals, &[0.; N], &[0.; 36]);
@@ -396,7 +431,7 @@ mod tests {
 
     #[test]
     fn unrelated_percussion_does_not_move_the_base_object() {
-        for scene in [MANDALA, LAVA] {
+        for scene in 0..SCENES.len() {
             let mut quiet = Engine::default();
             let mut played = Engine::default();
             let mut look = Look {
@@ -409,7 +444,13 @@ mod tests {
             for _ in 0..15 {
                 let a = quiet.frame(&mut look, 0.02, [0.; COUNT], &[0.; N], &[0.; 36]);
                 let b = played.frame(&mut look, 0.02, signals, &[0.; N], &[1.; 36]);
-                assert!(b.layers[3][0] > 0.);
+                let hat = look.layers().iter().position(|l| l.source == 5).unwrap();
+                assert!(b.layers[hat][0] > 0.);
+                for i in 0..layers::COUNT {
+                    if i != hat {
+                        assert_eq!(a.layers[i], b.layers[i]);
+                    }
+                }
                 assert_eq!(a.petals, b.petals);
                 assert_eq!(a.bodies, b.bodies);
             }

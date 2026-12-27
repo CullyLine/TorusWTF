@@ -3682,6 +3682,7 @@ dependencies = [
  "js-sys",
  "naga",
  "png 0.17.16",
+ "pollster",
  "rfd",
  "rustfft",
  "serde",

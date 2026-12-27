@@ -147,138 +147,294 @@ fn mandala(p: vec2f, px: f32, t: f32) -> vec3f {
     return 1.23 * light * (1.0 - smoothstep(0.99, 1.08, length(p)));
 }
 
-// Orthographic ring. Solve the closest point on its inclined spine, then
-// recover the visible tube normal and the angular coordinates of its braids.
-fn torus_field(p: vec2f, px: f32, t: f32) -> vec3f {
-    let kick = min(g.audio.w, 1.0);
-    let bass = min(g.audio.x, 1.0);
-    let snare = min(g.beat.x, 1.0);
-    let phase = t * 0.53 + g.travel.z * 0.67 + g.travel.x * 0.28;
-    let roll = 0.28 + 0.21 * sin(0.16 * t) + 0.12 * sin(g.eye.x) + 0.089 * snare;
-    let scale = vec2f(1.0 + 0.103 * kick, 1.0 - 0.16 * kick);
-    let q = geo_rot(p, roll) / scale;
-    let r = length(q);
-    if r < 0.10 || r > 1.12 { return vec3f(0.0); }
-    let pitch = 0.63 + 0.156 * sin(t * 0.23) + 0.09 * sin(g.eye.y) + 0.09 * g.mood.x;
-    let tilt = cos(pitch);
-    let major = 0.604 + 0.021 * bass + 0.018 * sin(phase * 0.51) - 0.021 * g.mood.x;
-    let axes = vec2f(major, major * tilt);
-    var a = atan2(q.y / tilt, q.x);
-    for (var k = 0; k < 2; k++) {
-        let direction = vec2f(cos(a), sin(a));
-        let center = axes * direction;
-        let tangent = axes * vec2f(-direction.y, direction.x);
-        let error = q - center;
-        a += clamp(dot(tangent, error) / max(0.07, dot(tangent, tangent) + dot(error, center)), -0.26, 0.26);
-    }
-    let dir = vec2f(cos(a), sin(a));
-    let outward = normalize(dir / axes);
-    let crossWave = sin(2.0 * a - phase);
-    let swell = (0.013 + 0.043 * snare + 0.024 * g.mood.z) * sin(3.0 * a + phase);
-    let signedR = dot(q - axes * dir, outward) - swell - 0.027 * crossWave * g.audio.y;
-    let tube = 0.151 + 0.014 * sin(phase * 0.54) + 0.029 * bass + 0.033 * kick;
-    let gap = abs(signedR) - tube;
-    let u = clamp(signedR / tube, -1.0, 1.0);
-    let v = sqrt(max(0.0, 1.0 - u * u));
-    let phi = asin(u) + sin(pitch) * dir.y;
+// Bursts sweep once. With Reveal or Continuous selected the same path loops.
+fn geo_cycle(layer: vec4f, rate: f32) -> f32 {
+    return select(fract(layer.w * rate), layer.z, layer.z > 0.0);
+}
+
+fn geo_particles() -> f32 {
+    return clamp(g.detail.x + 2.0 * g.accents.z, 0.0, 3.0);
+}
+
+// The metal and ribbons share an inclined spine. Each uses its own tube
+// radius and local clock so that either surface works without the other.
+fn geo_metal(a: f32, outward: vec2f, pitch: f32, d: f32, px: f32, layer: vec4f) -> vec3f {
+    let phase = layer.w * 0.83;
+    let tube = 0.143 + 0.010 * sin(phase + 2.0 * a) + 0.049 * layer.y;
+    let radial = d + 0.013 * layer.y * sin(4.0 * a - phase);
+    let u = clamp(radial / tube, -1.0, 1.0);
+    let v = sqrt(max(0.0, 1.0 - u*u));
+    let phi = asin(u) + sin(pitch) * sin(a);
     let tangentZ = cos(a) * sin(pitch);
     let normal = normalize(vec3f(outward * u + vec2f(outward.y, -outward.x) * v * tangentZ,
                                   v * sqrt(max(0.0, 1.0 - tangentZ * tangentZ))));
-    let lamp = normalize(vec3f(-0.7, -0.63, 0.81));
-    let diff = 0.50 + 0.50 * dot(normal, lamp);
+    let diff = 0.50 + 0.50 * dot(normal, normalize(vec3f(-0.7, -0.63, 0.81)));
     let reflected = reflect(vec3f(0.0, 0.0, -1.0), normal);
     let glint = geo_bell((reflected.y + 0.41 * reflected.x + 0.31) / 0.077);
-    let hue = 0.5 + 0.46 * sin(a - 0.31 * phase + 0.9 * u);
-    let tint = palette(hue);
-    let silver = mix(tint, vec3f(1.0), 0.26);
-    var surface = tint * (0.035 + 0.19 * diff * diff + 0.12 * (1.0 - v));
-    surface += silver * glint * (0.14 + 0.14 * g.beat.w);
-    let wr = max(px / (tube * max(v, 0.16)), 0.005);
-    let bend = (0.21 + 0.84 * g.tuning.y) * crossWave + 0.52 * snare * sin(3.0 * a + phase);
-    // Opposing hands travel at separate rates. A soft occlusion edge at each
-    // crossing gives the plait a distinct over-under rhythm.
-    for (var hand = 0; hand < 2; hand++) {
-        let right = hand == 0;
-        let signH = select(-1.0, 1.0, right);
-        let carrier = select(g.travel.w * 0.46 + g.travel.y * 0.24, g.travel.z * 0.8 + g.travel.x * 0.34, right);
-        let braid = phi + signH * (2.0 * a + 0.54 * phase + carrier) + bend + 0.32 * g.audio.y;
-        let lane = fract(braid * (7.0 / GEO_TAU) + 0.5) - 0.5;
-        let border = abs(lane) - 0.115;
-        let metal = palette(0.5 + 0.48 * sin(a + signH * 1.7 + 0.4 * phase));
-        let edge = mix(metal, vec3f(1.0), 0.31);
-        let light = 0.45 + 0.26 * sin(a * 4.0 + signH * 2.0 * phi + phase) + 0.13 * g.audio.z;
-        let highlight = geo_line(border, 0.017, wr);
-        let cover = 1.0 - smoothstep(-wr, wr, border);
-        surface *= 1.0 - 0.59 * geo_bell((border - 0.025) * 12.0);
-        surface = mix(surface, metal * (0.12 + 0.35 * light) + edge * 0.084 * sin(28.0 * lane), cover);
-        surface += edge * (light * highlight + 0.095 * geo_line(lane, 0.017, wr));
-        // Traveling cuts catch one light at a time as the torus turns.
-        let tick = fract(a * (23.0 / GEO_TAU) + 0.29 * signH * sin(3.0 * a) - carrier - t * signH * 0.82) - 0.5;
-        let gem = length(vec2f(lane, tick));
-        let sparkle = geo_line(gem, 0.024 + 0.028 * g.beat.y, wr);
-        surface += edge * sparkle * (0.39 + 0.23 * g.mood.w);
-    }
-    let contour = geo_line(gap, 0.0027, px);
+    let ripple = 3.0 * phi + 2.0 * a - phase + (0.64 + g.tuning.y) * sin(4.0 * a + phase);
+    let tint = palette(0.5 + 0.36 * sin(a - 0.31 * phase + u) + 0.13 * sin(ripple));
+    let silver = mix(tint, vec3f(1.0), 0.28);
+    var surface = tint * (0.044 + 0.23 * diff * diff + 0.14 * (1.0 - v));
+    surface += silver * (glint * (0.15 + 0.12 * layer.y) + 0.075 * geo_bell(7.0 * sin(ripple)));
+    let gap = abs(radial) - tube;
     let body = surface * (1.0 - smoothstep(-px, px, gap));
-    var ambient = tint * g.tuning.z * 0.065 * geo_bell(gap / 0.051);
-    // A tilted grain ring outside the metal skin responds to the hat.
-    let orbitA = a * 32.0 / GEO_TAU - g.travel.w * 0.83 - t * 0.42;
-    let grainD = gap - 0.042 - 0.027 * sin(5.0 * a - phase) - 0.022 * g.beat.y;
-    let bead = length(vec2f(grainD, (fract(orbitA + 0.5) - 0.5) * 0.14));
-    ambient += silver * (0.36 * geo_line(bead, 0.0039 + 0.002 * g.audio.z, px) + 0.065 * geo_line(grainD, 0.0014, px));
-    return (body + 0.43 * silver * contour + ambient) * smoothstep(0.10, 0.18, r);
+    return layer.x * (body + silver * 0.38 * geo_line(gap, 0.0027, px)
+         + tint * g.tuning.z * 0.064 * geo_bell(gap / 0.042));
 }
 
-// Signed PCM forms the front cut of a folded sheet. The far contours are
-// spatial slices of that same signal, so the waveform has no frame-rate lag.
+fn geo_bands(a: f32, pitch: f32, d: f32, px: f32, layer: vec4f) -> vec3f {
+    let tube = 0.17 + 0.019 * layer.y;
+    let u = clamp(d / tube, -1.0, 1.0);
+    let phi = asin(u) + sin(pitch) * sin(a);
+    let wr = max(px / (tube * sqrt(max(0.0256, 1.0 - u*u))), 0.005);
+    let phase = layer.w * 0.53;
+    let bend = (0.21 + 0.84 * g.tuning.y) * sin(2.0*a - phase) + 0.46 * layer.y * sin(3.0*a + phase);
+    var surface = vec3f(0.0);
+    for (var hand = 0; hand < 2; hand++) {
+        let s = select(-1.0, 1.0, hand == 0);
+        let braid = phi + s * (2.0 * a + phase) + bend;
+        let lane = fract(braid * (7.0 / GEO_TAU) + 0.5) - 0.5;
+        let border = abs(lane) - 0.115;
+        let metal = palette(0.5 + 0.48 * sin(a + s * 1.7 + 0.4 * phase));
+        let edge = mix(metal, vec3f(1.0), 0.32);
+        let light = 0.41 + 0.24 * sin(a * 4.0 + s * 2.0 * phi + phase) + 0.12 * layer.y;
+        let cover = 1.0 - smoothstep(-wr, wr, border);
+        surface *= 1.0 - 0.65 * geo_bell((border - 0.025) * 12.0);
+        surface = mix(surface, metal * (0.065 + 0.26 * light + 0.056 * sin(28.0 * lane)), cover);
+        surface += edge * (light * geo_line(border, 0.017, wr) + 0.095 * geo_line(lane, 0.017, wr));
+    }
+    return layer.x * surface * (1.0 - smoothstep(-px, px, abs(d) - tube));
+}
+
+fn torus_field(p: vec2f, px: f32, t: f32) -> vec3f {
+    if dot(p,p) > 1.38 { return vec3f(0.0); }
+    let q = geo_rot(p, 0.28 + 0.21 * sin(0.16 * t) + 0.12 * sin(g.eye.x));
+    let pitch = 0.63 + 0.156 * sin(t * 0.23) + 0.09 * sin(g.eye.y);
+    let tilt = cos(pitch);
+    let major = 0.604 + 0.018 * sin(t * 0.27);
+    let axes = vec2f(major, major * tilt);
+    let plane = q / vec2f(1.0, tilt);
+    let r = length(plane);
+    if r < 0.012 || r > 1.30 { return vec3f(0.0); }
+    let theta = atan2(plane.y, plane.x);
+    var light = vec3f(0.0);
+    if (g.layers[0].x + g.layers[1].x > 0.0) && r > 0.19 && r < 1.045 {
+        // Newton projection onto the central ellipse.
+        var a = theta;
+        for (var k = 0; k < 2; k++) {
+            let direction = vec2f(cos(a), sin(a));
+            let center = axes * direction;
+            let tangent = axes * vec2f(-direction.y, direction.x);
+            let error = q - center;
+            a += clamp(dot(tangent, error) / max(0.07, dot(tangent,tangent) + dot(error,center)), -0.26, 0.26);
+        }
+        let dir = vec2f(cos(a), sin(a));
+        let outward = normalize(dir / axes);
+        let d = dot(q - axes * dir, outward) - 0.013 * sin(3.0*a + 0.53*t);
+        if g.layers[0].x > 0.0 {
+            light += geo_metal(a, outward, pitch, d, px, g.layers[0]);
+        }
+        if g.layers[1].x > 0.0 {
+            light += geo_bands(a, pitch, d, px, g.layers[1]);
+        }
+    }
+    let pearls = g.layers[2];
+    if pearls.x > 0.0 && r > 0.6 {
+        let a = theta - 0.35 * pearls.w - 0.36 * pearls.z - 0.3 * g.accents.w;
+        let cell = a * 27.0 / GEO_TAU;
+        let along = (fract(cell+0.5)-0.5) * 0.2;
+        let path = r - 0.916 - 0.074 * sin(4.0*a + pearls.w) - 0.046 * pearls.y;
+        let d = length(vec2f(along, path));
+        let size = 0.010 + 0.009 * pearls.y + 0.004 * cos(9.0*a);
+        let color = palette(0.5 + 0.46 * sin(3.0*a));
+        let core = geo_line(d, size * 0.6, px);
+        light += pearls.x * geo_particles() * (color * (0.39 * geo_line(d-size, 0.003, px)
+             + 0.12 * geo_line(path, 0.0019, px)) + mix(color, vec3f(1.0), 0.46) * core);
+    }
+    let hoops = g.layers[3];
+    if hoops.x > 0.0 {
+        let age = geo_cycle(hoops, 0.58);
+        let d = r - 0.24 - 1.01 * age;
+        let color = palette(0.08 + 0.84 * age);
+        let mask = smoothstep(0.0, 0.11, age) * (1.0 - smoothstep(0.8, 1.0, age));
+        light += mask * hoops.x * (mix(color, vec3f(1.0), 0.23) * geo_line(d, 0.005 + 0.004 * hoops.y, px)
+            + color * (0.38 * geo_line(d+0.046, 0.0023, px) + 0.12 * geo_bell(d/0.039)));
+    }
+    let spokes = g.layers[4];
+    if spokes.x > 0.0 && r < 0.61 {
+        let spin = theta + 0.22 * spokes.w + 0.32 * spokes.z;
+        let sector = (fract(spin * 16.0/GEO_TAU + 0.5)-0.5) * GEO_TAU / 16.0;
+        let spoke = spin - sector;
+        let reach = 0.14 + 0.078 * spokes.y + 0.048 * cos(8.0 * spoke);
+        let y = r * sector;
+        let d = abs(y) + 0.030 * (abs(r - 0.315) / reach - 1.0);
+        let facet = 0.17 + 0.07 * sign(y) + 0.045 * sign(r - 0.315);
+        let crystal = palette(0.5 + 0.43 * sin(5.0 * spoke));
+        light += spokes.x * crystal * (facet * (1.0 - smoothstep(-px,px,d)) + 0.49 * geo_line(d,0.0024,px));
+    }
+    let knot = g.layers[5];
+    if knot.x > 0.0 && r < 0.44 {
+        // Two turns of a trefoil, interleaved at three crossings.
+        let a = theta - knot.w * 0.30;
+        let halfTurn = 1.5*a;
+        let winding = (0.075 + knot.y * 0.02) * cos(halfTurn);
+        let u = r - 0.193 - 0.018 * sin(3.0*a + knot.w);
+        let color = palette(0.5 + 0.4 * sin(3.0 * a - knot.w));
+        let front = geo_line(abs(u - winding)-0.014,0.004,px) * (0.58 + 0.31 * sin(halfTurn));
+        let back = geo_line(abs(u + winding)-0.014,0.004,px) * (0.58 - 0.31 * sin(halfTurn));
+        light += knot.x * (mix(color,vec3f(1.0),0.19) * (front + back)
+            + color * 0.25 * geo_bell((abs(u) - abs(winding)) / 0.014));
+    }
+    let magnet = g.layers[6];
+    if magnet.x > 0.0 {
+        // Field lines fold from the hole around to the outside of the band.
+        let arc = 4.0 * theta + 0.64 * magnet.w + 0.52 * sin(6.0 * r - magnet.w);
+        let d = r - major - (0.37 + 0.081 * magnet.y) * sin(arc);
+        let z = 0.5 + 0.5 * cos(arc);
+        let wires = geo_line(abs(d)-0.041, 0.0038,px) + 0.48 * geo_line(d,0.008,px);
+        light += magnet.x * palette(0.09 + 0.82*z) * (0.12 + 0.64*z) *
+            (wires + 0.15 * geo_bell(d/0.049));
+    }
+    let shards = g.layers[7];
+    if shards.x > 0.0 && r > 0.36 {
+        let age = geo_cycle(shards, 0.33);
+        let cell = (theta - 0.19 * shards.w - 0.33 * age) * 43.0 / GEO_TAU;
+        let id = floor(cell);
+        let rnd = geo_cell(vec2f(id - floor(id / 43.0) * 43.0, 7.0));
+        let x = (fract(cell)-0.5)*0.13;
+        let y = r - 0.56 - age * (0.34 + rnd.z * 0.55) - 0.12*rnd.y;
+        let blade = geo_rot(vec2f(x,y), (rnd.x - 0.5) * 0.54);
+        let w = 0.009 + 0.014 * rnd.y + 0.009 * shards.y;
+        let d = abs(blade.x) + abs(blade.y) * 0.34 - w;
+        let tint = palette(rnd.z);
+        let face = 0.26 + 0.11 * sign(blade.x) + 0.09 * sign(blade.y);
+        let weight = sin(3.14159 * age) * shards.x * geo_particles();
+        light += weight * (tint * (face * (1.0 - smoothstep(-px,px,d)) + 0.075*geo_bell(d/0.021))
+            + mix(tint,vec3f(1.0),0.32) * 0.52 * geo_line(d,0.0028,px));
+    }
+    return light * smoothstep(0.012,0.068,r) * (1.0-smoothstep(1.05,1.17,length(p))) *
+        (1.0-smoothstep(1.16,1.30,r));
+}
+
+// The central ribbon uses actual signed PCM. The other contours share a
+// quiet scaffold, so they never inherit the ribbon's signal assignment.
 fn waveform(p: vec2f, px: f32, t: f32) -> vec3f {
-    let phase = t * 0.63 + 0.62 * g.travel.w + 0.26 * g.travel.y;
-    let q = geo_rot(p, -0.056 + 0.054 * sin(t * 0.29) + 0.043 * g.beat.x);
-    let x = q.x / (0.856 + 0.047 * g.audio.w);
-    if abs(x) >= 1.0 || abs(q.y) > 0.81 { return vec3f(0.0); }
+    let q = geo_rot(p, -0.056 + 0.054 * sin(t * 0.29));
+    let x = q.x / 0.90;
+    if abs(x) >= 1.0 || abs(q.y) > 0.89 { return vec3f(0.0); }
     let u = 0.5 + 0.5 * x;
     let window = sqrt(max(0.0, 1.0 - x * x));
     let edge = 1.0 - smoothstep(0.93, 1.0, abs(x));
     let amplitude = clamp(g.detail.y, 0.0, 3.0);
-    let left = sample_wave(max(0.0, u - 0.008));
-    let right = sample_wave(min(1.0, u + 0.008));
-    let pcm = sample_wave(u) * 0.60 + 0.2 * (left + right);
-    let band = spectrum(u);
-    let rise = (0.133 + 0.047 * g.audio.x + 0.036 * g.audio.w) * window * amplitude;
-    let front = clamp(pcm * rise, -0.27, 0.27);
-    let slope = min(8.0, abs(right - left) * rise * 36.5);
-    let projected = inverseSqrt(1.0 + slope * slope);
-    let arch = (0.085 + 0.059 * g.audio.y) * sin(4.9 * x - phase)
-             + (0.047 + 0.033 * g.mood.z) * cos(8.9 * x + 1.3 * phase)
-             - 0.078 * g.audio.w + 0.069 * x * g.beat.x;
-    let axis = q.y - window * arch * min(amplitude, 1.3);
-    let depth = window * (0.117 + 0.073 * g.mood.z + 0.067 * g.audio.x + 0.041 * band);
-    let hue = 0.5 + 0.42 * x + 0.069 * sin(phase + x * 6.0);
+    let wave = window * min(amplitude, 1.42);
+    let axis = q.y - wave * (0.081 * sin(4.9 * x - t * 0.49) + 0.044 * cos(8.9 * x + t));
+    let hue = 0.5 + 0.42 * x + 0.069 * sin(t * 0.63 + x * 6.0);
     let tint = palette(hue);
     let pearl = mix(tint, vec3f(1.0), 0.37);
-    var light = tint * (0.033 + 0.086 * g.tuning.z) * geo_bell((axis - front) / (depth + 0.035));
-    let swirl = 5.4 * x + phase + 1.27 * g.tuning.y;
-    let wavelet = sample_wave(clamp(u + 0.027, 0.0, 1.0)) * rise * 0.29;
-    for (var j = 1; j <= 14; j++) {
-        let z = f32(j) / 14.0;
-        let trace = mix(front, wavelet, z) + depth * z * (sin(swirl + z * 2.58) - 0.71);
-        let d = (axis - trace) * mix(projected, 0.84, z);
-        let strand = mix(tint, palette(1.0 - hue), z);
-        let spark = abs(fract(27.0 * x + z * 8.0 - 1.84 * phase) - 0.5);
-        let glitter = geo_bell(spark / 0.063) * (0.096 + 0.20 * g.beat.y);
-        light += strand * (0.082 + 0.084 * z + glitter) * geo_line(d, 0.00165, px);
+    var light = vec3f(0.0);
+    let ribbon = g.layers[0];
+    if ribbon.x > 0.0 {
+        let left = sample_wave(u - 0.008);
+        let right = sample_wave(u + 0.008);
+        let pcm = sample_wave(u) * 0.60 + 0.2 * (left + right);
+        let rise = (0.085 + 0.068 * ribbon.y) * window * amplitude;
+        let flex = 0.054 * ribbon.y * sin(7.0*x + ribbon.w);
+        let front = clamp(pcm * rise + wave * flex, -0.23, 0.23);
+        let slope = min(8.0, abs(right - left) * rise * 36.5);
+        let projected = max(0.60, inverseSqrt(1.0 + slope * slope));
+        let thickness = max(0.005, window * (0.022 + 0.014 * ribbon.y));
+        let d = (axis - front) * projected;
+        let rim = abs(d) - thickness;
+        let cut = smoothstep(-0.66, 0.59, d / thickness);
+        let spec = geo_bell((d / thickness + 0.47) * 6.2);
+        let body = tint * (0.27 - 0.19 * cut) + pearl * (0.195 * spec);
+        light += ribbon.x * (body * (1.0 - smoothstep(-px,px,rim))
+             + pearl * (0.32 + 0.12 * ribbon.y) * geo_line(rim, 0.0027, px)
+             + tint * (0.32 * geo_line(d, 0.0017, px) + g.tuning.z * 0.11 * geo_bell(rim/0.034)));
     }
-    // A narrow bevel keeps the source trace legible above the translucent fan.
-    let thickness = max(0.005, window * (0.025 + 0.016 * band + 0.013 * g.audio.x));
-    let signedD = (axis - front) * max(0.56, projected);
-    let rim = abs(signedD) - thickness;
-    let cut = smoothstep(-0.66, 0.59, signedD / thickness);
-    let spec = geo_bell((signedD / thickness + 0.47) * 6.2);
-    let body = tint * (0.27 - 0.19 * cut) + pearl * (0.195 * spec);
-    light = mix(light, body, (1.0 - smoothstep(-px, px, rim)) * 0.91);
-    light += pearl * (0.39 + 0.16 * g.beat.z) * geo_line(rim, 0.0027, px);
-    light += tint * (0.27 * geo_line(signedD, 0.0017, px) + g.tuning.z * 0.083 * geo_bell(rim / 0.024));
-    return light * edge * (1.0 - smoothstep(0.69, 0.81, abs(q.y)));
+    let sheets = g.layers[1];
+    if sheets.x > 0.0 && abs(axis) < 0.59 {
+        let depth = window * (0.082 + min(0.23, amplitude * (0.095 + 0.098 * sheets.y)));
+        let swirl = 5.4*x + sheets.w * 0.82 + 1.27 * g.tuning.y;
+        let back = palette(1.0-hue);
+        for (var j=1; j<=12; j++) {
+            let z = f32(j)/12.0;
+            let trace = depth*z*(sin(swirl + z * 2.58) - 0.71);
+            let strand = mix(tint, back, z);
+            let spark = abs(fract(27.0 * x + z * 8.0 - 1.84 * sheets.w) - 0.5);
+            light += sheets.x * strand * (0.11 + 0.09*z + 0.21*geo_bell(spark/0.063))
+                  * geo_line(axis - trace, 0.0023, px);
+        }
+    }
+    let sub = g.layers[2];
+    if sub.x > 0.0 {
+        let phase = 6.0 * x - 0.93 * sub.w;
+        let d = axis - window*0.12 - wave * (0.152 + 0.13 * sub.y) * (0.54 + 0.46 * cos(phase));
+        let width = window * (0.011 + 0.016 * sub.y);
+        let ring = abs(d) - width;
+        light += sub.x * palette(0.18 + 0.16*sin(phase)) * (0.34 * geo_line(ring, 0.0031, px)
+            + 0.18 * geo_bell(d/(width + px)) + 0.26 * geo_line(d, 0.0027, px));
+    }
+    let spray = g.layers[3];
+    if spray.x > 0.0 {
+        let side = sign(axis);
+        let age = geo_cycle(spray, 0.79);
+        let cell = x * 53.0 - 0.9 * side * sin(18.0 * x + spray.w) * age - g.accents.w;
+        let rnd = geo_cell(vec2f(floor(cell),side));
+        let along = (fract(cell) - 0.5) * 0.019;
+        let lift = window * (0.052 + (0.09 + 0.52 * rnd.z) * age);
+        let d = length(vec2f(along, (abs(axis)-lift) * (0.44 + rnd.x * 0.39)));
+        let gain = spray.x * geo_particles() * sin(age * 3.14159);
+        light += gain * mix(palette(rnd.y),vec3f(1.0),0.34) * (0.62 + rnd.y)
+            * geo_line(d,0.0027 + 0.0021 * spray.y,px);
+    }
+    let fronts = g.layers[4];
+    if fronts.x > 0.0 {
+        let age = geo_cycle(fronts, 0.62);
+        let d = abs(x) - (0.075 + 0.99*age) + axis*axis*1.57;
+        let weight = fronts.x * geo_bell(axis/0.184) * smoothstep(0.0,0.09,age);
+        light += weight * (pearl*geo_line(d,0.006 + 0.008 * fronts.y,px) +
+            tint * (0.38*geo_line(d + 0.077,0.006,px) + 0.16*geo_bell(d/0.068)));
+    }
+    let fins = g.layers[5];
+    if fins.x > 0.0 {
+        let cell = u * 36.0;
+        let dx = (fract(cell)-0.5)*0.050;
+        let band = spectrum((floor(cell)+0.5)/36.0);
+        let rotation = sin(floor(cell) * 1.17 - fins.w * 2.0);
+        let tip = window * (0.097 + 0.047 * rotation + 0.13*fins.y) + wave * band * 0.17;
+        let stem = smoothstep(0.026,0.049,-axis) * (1.0-smoothstep(-px,px,-axis-tip));
+        let cut = abs(dx) + 0.53 * abs(axis + tip) - 0.011;
+        light += fins.x * (tint * stem * (0.23*geo_line(dx,0.005,px) + 0.083*geo_bell(dx/0.014))
+            + pearl * (0.34 + 0.2*band) * geo_line(cut,0.0029,px));
+    }
+    let threads = g.layers[6];
+    if threads.x > 0.0 {
+        let angle = 10.7 * x + threads.w + 0.4 * g.tuning.y * cos(4.0*x);
+        for (var i=0; i<3; i++) {
+            let phase = angle + f32(i) * 2.0943951;
+            let d = axis - (0.052*window + wave * (0.11 + 0.095*threads.y)) * sin(phase);
+            let strength = threads.x * (0.43 + 0.27 * cos(phase));
+            light += strength * palette(f32(i)*0.5) * (geo_line(d,0.0037,px) + 0.12*geo_bell(d/0.019));
+        }
+    }
+    let wings = g.layers[7];
+    if wings.x > 0.0 {
+        // Long tapered feathers open outwards in a delayed fan.
+        let age = geo_cycle(wings,0.32);
+        let ax = abs(x);
+        let open = sin(3.14159*age);
+        let feather = ax * 23.0 - 5.4*axis*axis - age * 1.43;
+        let dx = (fract(feather)-0.5) * 0.043;
+        let span = window * ax * open * (0.90 + 0.21 * wings.y);
+        let tip = span * (1.0 + 0.15 * sin(0.76 * floor(feather)));
+        let reach = abs(axis)/(tip + 0.001);
+        let d = abs(dx) - 0.014 * sin(clamp(reach,0.0,1.0)*3.14159);
+        let mask = (1.0-smoothstep(0.97,1.05,reach)) * smoothstep(0.02,0.17,reach);
+        light += wings.x * open * mask * palette(clamp(reach,0.0,1.0)) *
+            (0.35 * geo_line(d,0.0026,px) + 0.18 * geo_bell(dx/0.011));
+    }
+    return light * edge * (1.0 - smoothstep(0.74, 0.89, abs(q.y)));
 }
 
 // Project a three-band current onto a shallow figure eight. The return value
@@ -308,24 +464,22 @@ fn geo_swarm(theta: f32, distance: f32, rows: f32, cols: f32, clock: f32, count:
 fn flow_field(p: vec2f, px: f32, t: f32) -> vec3f {
     if dot(p, p) > 1.35 { return vec3f(0.0); }
     let q = geo_rot(p, -0.21 + 0.19 * sin(t * 0.16) + 0.17 * sin(g.eye.x));
-    let kick = min(g.audio.w, 1.0);
-    let snare = min(g.beat.x, 1.0);
-    let energy = clamp(g.detail.x, 0.0, 2.0);
-    let base = t * 0.39 + 0.51 * g.travel.w + 0.42 * g.travel.z;
-    let warp = 0.52 * sin(0.71 * base) + 0.17 * g.beat.w + 0.12 * sin(g.eye.y);
-    let lobe = 0.264 + 0.046 * g.mood.z + 0.058 * g.audio.x + 0.039 * sin(0.54 * base);
-    let braid = min(0.36, 0.113 + 0.121 * g.tuning.y + 0.078 * snare - 0.076 * min(g.mood.y, 1.0));
-    let flow = t * 5.7 + g.travel.x * 1.85 + g.travel.w * 7.8 + g.travel.z * 5.7;
+    let energy = geo_particles();
+    let warp = 0.52 * sin(0.28 * t) + 0.12 * sin(g.eye.y);
     var light = vec3f(0.0);
-    // Front and back branches of each of the three band currents.
+    // Both branches of the main current, the returning stream and the silks.
     for (var j = 0; j < 6; j++) {
         let band = j / 2;
+        let layer = g.layers[band];
+        if layer.x <= 0.0 { continue; }
         let b = f32(band);
         let side = select(-1.0, 1.0, j % 2 == 0);
-        let signal = min(1.0, g.audio[band]);
-        let size = vec2f(0.766 - 0.053 * g.mood.x + 0.042 * signal +
-                          select(0.0, 0.117 * kick, band == 0) + select(0.0, 0.093 * snare, band == 1), lobe);
-        let angle = base + b * 2.0943951 + 0.226 * g.travel.y + 0.377 * signal;
+        let signal = layer.y;
+        let base = layer.w * select(0.47,-0.56,band == 1);
+        let lobe = 0.267 + b * 0.031 + 0.063 * signal + 0.039 * sin(0.54 * base);
+        let braid = min(0.33, 0.091 + 0.11 * g.tuning.y + 0.041 * signal);
+        let size = vec2f(0.759 + 0.019*b + 0.073*signal, lobe);
+        let angle = base + b * 2.0943951 + 0.377 * signal;
         let start = side * acos(clamp(q.x / size.x, -1.0, 1.0));
         let n = geo_current(start, size, braid, angle, warp);
         let approx = start + clamp(dot(q - n.xy, n.zw) / max(0.029, dot(n.zw, n.zw)), -0.40, 0.40);
@@ -339,20 +493,101 @@ fn flow_field(p: vec2f, px: f32, t: f32) -> vec3f {
         let depth = 0.52 + 0.31 * sin(theta) + 0.17 * sin(3.0 * theta + angle);
         let join = smoothstep(-0.19, 0.19, side * sin(theta));
         let bound = (1.0 - smoothstep(0.22, 0.34, length(diff))) * geo_bell(dot(diff, tangent) / 0.043);
-        let motion = flow * (0.78 + b * 0.13);
-        let drift = (0.025 + 0.032 * g.audio.y) * sin(5.0 * theta - base + 1.3 * b);
+        let motion = base * 17.0 + 5.4 * layer.z;
+        let drift = (0.025 + 0.017 * signal) * sin(5.0 * theta - base + 1.3 * b);
         let curl = 0.012 * sin(11.0 * theta + 24.0 * radial + base) + 0.007 * cos(21.0 * theta - base);
         let lane = radial - drift - curl;
-        let cone = 0.039 + depth * 0.035 + 0.026 * signal;
+        let cone = 0.041 + depth * 0.035 + 0.026 * signal;
         let density = geo_bell(lane / cone);
-        let streak = geo_swarm(theta, lane, 110.0, 156.0, motion, 0.65 * energy);
-        let sparks = geo_swarm(theta, lane - 0.028, 43.0, 77.0, motion * 0.61, 0.34 * energy + 0.18 * g.beat.y);
-        let wake = geo_line(lane + 0.021 * sin(8.0 * theta + angle), 0.0023, px);
-        let color = palette(clamp(0.092 + b * 0.405 + 0.088 * sin(4.0 * theta - base), 0.0, 1.0));
-        let glitter = mix(color, vec3f(1.0), 0.38);
-        let body = color * (0.023 + g.tuning.z * 0.042 + 0.72 * streak + 0.18 * wake);
-        let particle = glitter * sparks * (0.65 + 0.29 * g.beat.y + 0.33 * g.mood.w);
-        light += (body + particle) * (density * join * bound * (0.45 + 0.80 * depth + 0.25 * signal));
+        let shade = 0.5 + 0.44 * sin(2.0*theta - 0.63*base + 2.1*b);
+        let color = palette(shade);
+        let glitter = mix(color, vec3f(1.0), 0.34);
+        let gain = layer.x * join * bound * (0.51 + 0.73 * depth + 0.23 * signal);
+        if band == 0 {
+            let streak = geo_swarm(theta,lane,102.0,149.0,motion,0.72*energy);
+            let sparks = geo_swarm(theta,lane-0.024,41.0,74.0,motion*0.58,0.36*energy);
+            let wake = geo_line(lane+0.021*sin(8.0*theta+angle),0.0026,px);
+            light += gain*density*(color*(0.036 + g.tuning.z*0.055 + 0.92*streak + 0.24*wake)
+                + glitter * sparks * 0.72);
+        } else if band == 1 {
+            let marks = fract(theta * 57.0 / GEO_TAU - motion*0.49);
+            let channel = abs(lane) - 0.022 - 0.012*sin(theta*7.0 - base);
+            let dashes = smoothstep(0.04,0.61,marks) * (1.0-smoothstep(0.7,1.0,marks));
+            light += gain*density*(color*(0.054 + dashes*geo_line(lane,0.009,px))
+                 + glitter * 0.27 * geo_line(channel,0.0029,px));
+        } else {
+            let fold = 0.044 * sin(6.0*theta+base);
+            let d = radial - drift;
+            let silk = geo_line(abs(d)-abs(fold),0.0024,px) + 0.65*geo_line(abs(d)-abs(1.65*fold),0.0021,px);
+            light += gain*density*(color*(0.048 + 0.51*silk) + glitter*0.21*geo_line(d,0.0031,px));
+        }
+    }
+    // Mirror the pools so they turn in opposite directions.
+    let pool = vec2f(abs(q.x)-0.479, q.y+sign(q.x)*0.094*sin(warp));
+    let r = length(pool);
+    let theta = atan2(pool.y, pool.x+0.00001);
+    let flies = g.layers[3];
+    if flies.x > 0.0 {
+        let age = geo_cycle(flies,0.76);
+        let orbit = theta - 0.73 * age;
+        let d = r - 0.21 - 0.34*age - 0.067*sin(4.0*orbit);
+        let swarm = geo_swarm(orbit,d,24.0,39.0,flies.w*4.8 + g.accents.w,0.73*energy);
+        let color = palette(0.5 + 0.44 * cos(orbit));
+        light += flies.x * (0.81 + 0.83*flies.y) * mix(color,vec3f(1.0),0.36)
+            * swarm * geo_bell(d/0.090) * sin(3.14159*age);
+    }
+    let pools = g.layers[4];
+    if pools.x > 0.0 && r < 0.56 {
+        let age = geo_cycle(pools,0.53);
+        let radius = 0.13 + 0.32*age + 0.051*pools.y;
+        let spin = 2.0 * theta + 17.0 * r - 5.6 * age - pools.w;
+        let ink = geo_line(0.068*sin(spin),0.005,px);
+        let mask = 1.0 - smoothstep(radius*0.52,radius,r);
+        let color = palette(0.5 + 0.45*cos(theta + 9.0*r));
+        light += pools.x*mask*(color*(0.12 + 0.63*ink) + vec3f(0.41)*geo_bell(r/0.033))
+                  * sin(age*3.14159);
+    }
+    let stones = g.layers[5];
+    if stones.x > 0.0 {
+        // The bounce leads each ripple by one skip.
+        let age = geo_cycle(stones,0.44);
+        let dx = q.x + 0.86 - 1.72 * age;
+        let level = 0.15 + 0.11 * sin(3.7*q.x + stones.w);
+        let lift = abs(sin(3.14159*age*4.0))*(0.21+0.11*stones.y);
+        let gem = length(vec2f(dx,q.y-level+lift));
+        let cell = (q.x + 0.86)/0.43;
+        let index = floor(cell+0.5);
+        let delay = 4.0*age - index;
+        let ripple = length(vec2f(0.43*(cell-index),2.84*(q.y-level))) - 0.146*delay;
+        let skipWeight = smoothstep(0.0,0.09,delay)*(1.0-smoothstep(0.64,1.36,delay));
+        light += stones.x * sin(3.14159*age) * (mix(palette(age),vec3f(1.0),0.48) *
+            (1.1*geo_line(gem,0.028,px) + 0.52*geo_line(gem-0.037,0.003,px))
+            + palette(1.0-age)*skipWeight*(geo_line(ripple,0.008,px)+0.44*geo_line(ripple+0.044,0.005,px)));
+    }
+    let curtain = g.layers[6];
+    if curtain.x > 0.0 {
+        let bend = q.x + 0.094*sin(6.0*q.y + curtain.w);
+        let path = q.y + 0.13 + 0.18*sin(bend*6.8 - curtain.w);
+        let span = 0.17 + 0.17 * curtain.y + 0.084*cos(bend*13.0);
+        let ray = geo_bell(4.0*sin(65.0*bend+3.0*sin(11.0*bend)));
+        let fold = geo_line(path,0.004,px) + 0.43*geo_line(path-0.027,0.0029,px);
+        let fade = smoothstep(-span,0.0,path)*(1.0-smoothstep(0.0,0.078,path));
+        let color = palette(0.5+0.49*sin(bend*3.1+curtain.w));
+        light += curtain.x*color*(0.33*fold + (0.056 + 0.19*ray)*fade);
+    }
+    let meteors = g.layers[7];
+    if meteors.x > 0.0 {
+        let age = geo_cycle(meteors,0.39);
+        let h = q.y + 0.36*q.x + 0.116*cos(q.x*3.7 + meteors.w);
+        let cell = h * 25.0;
+        let rnd = geo_cell(vec2f(floor(cell),4.0));
+        let dy = (fract(cell)-0.5) * 0.04;
+        let dx = q.x + 1.35 - age*(2.4 + 1.25*rnd.z) - 0.83*rnd.y;
+        let d = length(vec2f(dx*0.65,dy));
+        let head = geo_line(d,0.005 + 0.004*meteors.y,px);
+        let tail = geo_line(dy,0.0031,px) * smoothstep(-0.39,0.0,dx)*(1.0-smoothstep(0.0,0.01,dx));
+        light += geo_particles()*meteors.x*sin(age*3.14159) * (mix(palette(rnd.x),vec3f(1.0),0.39)*head
+            + palette(rnd.x) * tail * 0.54);
     }
     return light * (1.0 - smoothstep(1.01, 1.15, length(p)));
 }

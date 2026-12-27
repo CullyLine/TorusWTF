@@ -1,5 +1,7 @@
 use eframe::{egui, egui_wgpu, wgpu};
 use wgpu::util::DeviceExt;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod layer_tests;
 mod mandala;
 
 const SCENE: &str = concat!(
@@ -17,8 +19,6 @@ const SCENE: &str = concat!(
 );
 const CHOIR: &str = concat!(
     include_str!("globals.wgsl"),
-    "\n",
-    include_str!("orbit.wgsl"),
     "\n",
     include_str!("background.wgsl"),
     "\n",
@@ -106,43 +106,49 @@ struct ScenePass {
     bindings: wgpu::BindGroup,
 }
 
+fn make_pipeline(
+    device: &wgpu::Device,
+    label: &'static str,
+    source: &'static str,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[Some(format.into())],
+        }),
+        primitive: Default::default(),
+        multisample: Default::default(),
+        depth_stencil: None,
+        multiview: None,
+        cache: None,
+    })
+}
+
 pub fn setup(state: &egui_wgpu::RenderState) {
     let device = &state.device;
-    let make_pipeline = |label: &'static str, source: &'static str, format: wgpu::TextureFormat| {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(label),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
-        });
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(label),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[Some(format.into())],
-            }),
-            primitive: Default::default(),
-            multisample: Default::default(),
-            depth_stencil: None,
-            multiview: None,
-            cache: None,
-        })
-    };
-    let post = make_pipeline("Torus • screen style", POST, state.target_format);
+    let post = make_pipeline(device, "Torus • screen style", POST, state.target_format);
     let uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("Torus • scene parameters"),
         contents: bytemuck::bytes_of(&Frame::default()),
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
     });
     let scene_pass = |label, source| {
-        let pipeline = make_pipeline(label, source, FORMAT);
+        let pipeline = make_pipeline(device, label, source, FORMAT);
         let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &pipeline.get_bind_group_layout(0),

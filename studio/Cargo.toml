@@ -54,3 +54,4 @@ opt-level = "s"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 naga = { version = "24", features = ["wgsl-in"] }
+pollster = "0.4"

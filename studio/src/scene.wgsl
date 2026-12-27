@@ -51,7 +51,12 @@ fn fs_main(v:Vertex)->@location(0) vec4f {
     let ray=rotate2(xy-axis*0.13,-g.eye.z);
     let perspective=clamp(1.0+dot(ray,axis)*0.21,0.58,1.55);
     let q=(ray+axis*dot(ray,axis)*0.42)/(perspective*zoom);
-    let color=world(q,px/zoom,t)+motes(q+axis*0.057,px/zoom,t);
+    var color=world(q,px/zoom,t);
+    // The two Classic renderers retain the original shared emitter.
+    // Every other preset gates its own particles through a named layer.
+    if g.tuning.w == 3.0 || g.tuning.w == 8.0 {
+        color+=motes(q+axis*0.057,px/zoom,t);
+    }
     let light=max(vec3f(0.0),color);
     let tone=sqrt(light/(vec3f(0.54)+light));
     let saturated=max(vec3f(0.0),mix(vec3f(dot(tone,vec3f(0.23,0.64,0.13))),tone,1.16));

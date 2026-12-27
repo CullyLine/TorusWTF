@@ -8,7 +8,22 @@ Select **Play demo** or **Open audio**. Use **Mic** for live input. On Windows, 
 
 ## Mix individual layers
 
-Open [Cosmic Mandala](https://beta.torus.wtf/#cosmic-mandala) or [Lava Choir](https://beta.torus.wtf/#lava-choir). Both links start a fresh performance and leave your saved look available under **Restore**. In either 3D scene, press **L** or select **Layers**. Each scene has its own mix.
+Select **Layers** or press **L**. Choose a scene at the top of the mixer or use the arrow keys. Each of the ten scenes keeps eight independent settings. For Cosmic Mandala and Lava Choir, select **3D** on the Scene tab to use Layers. The Classic versions keep their original responses.
+
+The links below open fresh performances with a suggested palette. Your saved look remains available under **Restore**. Switching scenes inside a performance keeps the palette and the music playing.
+
+| Scene | Try listening for |
+| --- | --- |
+| [Helix](https://beta.torus.wtf/#helix) | Harmony connects the strands with ladder bonds. Kicks send charge packets through the weave. |
+| [Bloom](https://beta.torus.wtf/#bloom) | Voice reveals leaf veins. Hi-hats scatter pollen. Louder sections send petals drifting away. |
+| [Vortex](https://beta.torus.wtf/#vortex) | A lead brings out the photon ring. Kicks pull the spiral inward, and snares send plasma forks across it. |
+| [Cosmic Mandala](https://beta.torus.wtf/#cosmic-mandala) | Voice reveals sacred geometry. Kicks launch energy rings and a drop unfolds fractal blooms. |
+| [Flow Field](https://beta.torus.wtf/#flow-field) | Hi-hats stir fireflies. A snare skips stones across the current, and tension raises aurora folds. |
+| [Torus Field](https://beta.torus.wtf/#torus-field) | Mids reveal braided bands over liquid metal. When the bands of sound move together, prism shards fly out. |
+| [Volumetric Waveform](https://beta.torus.wtf/#volumetric-waveform) | The ribbon traces the audio waveform. Highs reveal spectrum fins, and harmony draws interlaced threads. |
+| [Tunnel](https://beta.torus.wtf/#tunnel) | Snares chase lights through the gates. A lead draws ribbon rails, and tension opens the warp iris. |
+| [Lava Choir](https://beta.torus.wtf/#lava-choir) | Kicks pull satellite droplets away. Voice lights filaments inside the core and a drop triggers a supernova. |
+| [Plasma Globe](https://beta.torus.wtf/#plasma-globe) | Snares fork the lightning. Voice brings up magnetic loops and Harmony reveals the aurora veil. |
 
 Use the eye to mute a layer, drag its percentage to mix it, or double-click to type up to 200%. Click the triangle to preview a hit even in silence. Select a name to open that layer. **Solo** isolates it until you leave its editor. The background, camera and screen effects remain active. **Reset** restores that layer’s settings. **Reset layers** restores all eight for the current scene.
 
@@ -18,18 +33,7 @@ Choose a **Signal** and watch the input marker on **Threshold**. Move the thresh
 - **Reveal** brings it into view while the signal is strong and fades it out when the signal falls.
 - **Burst** plays a single event when the signal crosses the threshold. A held note won't repeat it. Let the event finish and the signal fall before triggering another.
 
-| Cosmic Mandala | Signal | Lava Choir | Signal |
-| --- | --- | --- | --- |
-| Primary petals | Bass | Molten core | Bass |
-| Secondary petals | Mids | Tendrils | Mids |
-| Sacred geometry | Voice | Satellite droplets | Kick |
-| Orbiting particles | Hi-hat | Micro droplets | Hi-hat |
-| Energy rings | Kick | Internal filaments | Voice |
-| Filaments | Harmony | Shockwaves | Snare |
-| Celestial halo | Swell | Gravity field | Tension |
-| Fractal blooms | Drop | Supernova | Drop |
-
-For a second signal, select **+ Modulate amount** in a layer. For example, set **Fractal blooms** to **Continuous** with **Amount** at 0%. Add a route, choose **Snare** and **Pulse**, then raise depth to 100%. The blooms appear on snare hits while the original signal controls their movement. Save your look to keep both mixes and the extra routes.
+For a second signal, select **+ Modulate amount** in a layer. For example, set **Fractal blooms** to **Continuous** with **Amount** at 0%. Add a route, choose **Snare** and **Pulse**, then raise depth to 100%. The blooms appear on snare hits while the original signal controls their movement. You can also select **Modulation → Layer amount**, then choose the scene and the layer. The route affects only that scene. Save your look to keep all ten mixes and the extra routes.
 
 ## Fly through Cosmic Mandala
 
@@ -75,7 +79,7 @@ Linear follows the input, Soft lifts quiet sounds, and Sharp favors peaks. Gate 
 | --- | --- |
 | Space | Start the demo, play or pause a file, or stop capture |
 | Left and right arrows | Change scene |
-| L | Toggle Layers in 3D Cosmic Mandala or Lava Choir |
+| L | Toggle Layers for the current scene |
 | D | Fly through the 3D Mandala |
 | B | Split all four bodies in 3D Lava Choir |
 | F | Full screen |
@@ -91,6 +95,8 @@ Run commands in this directory with stable Rust and the native C++ build tools f
 cargo test --release --locked --lib
 cargo run --release --locked --bin torus
 ```
+
+To check the 64 layers in the shared single-pass renderer on a GPU, run `cargo test --release --locked --lib layer_pixels -- --ignored`. Set `TORUS_LAYER_SHEET=1` to also write `target/layer-sheet.png`. The rows follow scene order, skipping the two dedicated 3D renderers. Columns follow the layer list, followed by the combined preview.
 
 The Windows build creates `target/release/torus.exe` with the demo embedded. Native decoding is capped at 512 MiB of decoded stereo audio per file (about 23 minutes at 48 kHz).
 

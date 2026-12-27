@@ -1,3 +1,13 @@
+fn dust(p: vec2f, t: f32, px: f32) -> f32 {
+    var h = fract(floor(p).xyx * vec3f(0.1031, 0.11369, 0.13787));
+    h += vec3f(dot(h, h.yzx + vec3f(17.71)));
+    let seed = fract((h.xxy + h.yzz) * h.zyx);
+    let d = (fract(p) - (vec2f(0.17) + seed.xy * 0.66)) / max(px, 0.012);
+    let blink = 0.62 + 0.38 * sin(seed.x * 51.0 + t * (0.4 + seed.y));
+    let power = seed.z * seed.z * seed.z;
+    return blink * power * power / (1.0 + 1.7 * dot(d, d));
+}
+
 // Four noise corners at once. Integer hashing keeps the same cloud at a
 // given time across native and WebGPU even with a large panning offset.
 fn sky_noise(p: vec2f) -> f32 {
