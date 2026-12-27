@@ -38,6 +38,7 @@ pub const BACKGROUNDS: [&str; 5] = ["None", "Nebula", "Starfield", "Aurora", "Gl
 pub const CAMERAS: [&str; 6] = ["Still", "Drift", "Orbit", "Dive", "Cinematic", "Flow"];
 pub const SLOTS: usize = 12;
 pub const MANDALA: usize = 3;
+pub const LAVA: usize = 8;
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Curve {
@@ -63,7 +64,7 @@ macro_rules! controls {
     ($($id:ident $field:ident $name:literal $default:literal $low:literal $high:literal $limit:literal),+ $(,)?) => {
         #[derive(Serialize,Deserialize,Debug,Clone,Copy,PartialEq,Eq)]
         #[serde(rename_all="snake_case")]
-        pub enum Target { $($id),+, NextScene, PreviousScene, RandomScene, NextPalette, RandomPalette, NextStyle, RandomStyle, NextShot, FlyThrough }
+        pub enum Target { $($id),+, NextScene, PreviousScene, RandomScene, NextPalette, RandomPalette, NextStyle, RandomStyle, NextShot, FlyThrough, SplitChoir }
         #[derive(Serialize,Deserialize,Debug,Clone,Copy,PartialEq)]
         #[serde(default)]
         pub struct Knobs { $(pub $field:f32),+ }
@@ -72,9 +73,9 @@ macro_rules! controls {
         }
         impl Target {
             pub const KNOBS:&[Self]=&[$(Self::$id),+];
-            pub const EVENTS:&[Self]=&[Self::NextScene, Self::PreviousScene, Self::RandomScene, Self::NextPalette, Self::RandomPalette, Self::NextStyle, Self::RandomStyle, Self::NextShot, Self::FlyThrough];
+            pub const EVENTS:&[Self]=&[Self::NextScene, Self::PreviousScene, Self::RandomScene, Self::NextPalette, Self::RandomPalette, Self::NextStyle, Self::RandomStyle, Self::NextShot, Self::FlyThrough, Self::SplitChoir];
             pub fn name(self)->&'static str {match self { $(Self::$id=>$name,)+
-                Self::NextScene=>"Next scene", Self::PreviousScene=>"Previous scene", Self::RandomScene=>"Random scene", Self::RandomPalette=>"Random palette", Self::RandomStyle=>"Random style",Self::NextPalette=>"Next palette",Self::NextStyle=>"Next style",Self::NextShot=>"Next shot", Self::FlyThrough=>"Fly through",
+                Self::NextScene=>"Next scene", Self::PreviousScene=>"Previous scene", Self::RandomScene=>"Random scene", Self::RandomPalette=>"Random palette", Self::RandomStyle=>"Random style",Self::NextPalette=>"Next palette",Self::NextStyle=>"Next style",Self::NextShot=>"Next shot", Self::FlyThrough=>"Fly through", Self::SplitChoir=>"Split choir",
             }}
             pub fn range(self)->(f32,f32,f32){match self { $(Self::$id=>($low,$high,$limit),)+ _=>(0.,1.,1.) }}
             pub fn knob(self,k:&mut Knobs)->&mut f32 {match self { $(Self::$id=>&mut k.$field,)+ _=>unreachable!() }}
@@ -93,6 +94,9 @@ controls!(
     MiddleFold middle_fold "Middle fold" 0.5 0. 1. 2.,
     OuterFold outer_fold "Outer fold" 0.5 0. 1. 2.,
     Spacing spacing "Layer spacing" 1. 0. 1.5 2.,
+    Stretch stretch "Stretch" 1. 0. 2. 2.5,
+    SplitForce split_force "Split force" 1. 0. 2. 2.5,
+    Cohesion cohesion "Cohesion" 1. 0. 2. 2.5,
     WaveHeight wave_height "Wave height" 0.58 0. 1. 3.,
     Brightness brightness "Brightness" 0.81 0. 1. 3.,
     Glow glow "Glow" 0.43 0. 1. 3.,
@@ -134,6 +138,9 @@ pub struct Route {
     /// Zero drives a whole crown. Petals 1 through 8 rotate with the crown.
     #[serde(default)]
     pub petal: usize,
+    /// Zero cues the entire choir, 1 through 4 cue a single body.
+    #[serde(default)]
+    pub voice: usize,
     pub source: usize,
     pub target: Target,
     pub depth: f32,
@@ -151,6 +158,7 @@ impl Route {
         Self {
             enabled: true,
             petal: 0,
+            voice: 0,
             source,
             target,
             depth,
@@ -162,6 +170,7 @@ impl Route {
     fn valid(self) -> bool {
         self.source < crate::analysis::COUNT
             && self.petal <= 8
+            && self.voice <= 4
             && (-8.0..=8.).contains(&self.depth)
             && (0.01..=1.).contains(&self.threshold)
             && (0.0..=10.).contains(&self.release)
@@ -173,6 +182,8 @@ pub struct Look {
     pub scene: usize,
     #[serde(default)]
     pub classic_mandala: bool,
+    #[serde(default)]
+    pub classic_lava: bool,
     #[serde(default)]
     pub manual_flight: bool,
     pub palette: usize,
@@ -203,6 +214,7 @@ impl Default for Look {
         Self {
             scene: MANDALA,
             classic_mandala: false,
+            classic_lava: false,
             manual_flight: false,
             palette: 0,
             style: 5,
@@ -216,6 +228,12 @@ impl Default for Look {
 
 impl Look {
     pub fn spatial(&self) -> bool {
+        self.mandala_3d() || self.lava_3d()
+    }
+    pub fn lava_3d(&self) -> bool {
+        self.scene == LAVA && !self.classic_lava
+    }
+    pub fn mandala_3d(&self) -> bool {
         self.scene == MANDALA && !self.classic_mandala
     }
     fn valid(&self) -> bool {
@@ -295,6 +313,12 @@ mod tests {
         let mut look = Look::default();
         look.knobs.reaction = 3.85;
         look.manual_flight = true;
+        look.classic_lava = true;
+        look.knobs.split_force = 2.25;
+        look.routes[3] = Some(Route {
+            voice: 4,
+            ..Route::new(6, Target::SplitChoir, 1.)
+        });
         look.knobs.spacing = 1.35;
         look.routes[4] = Some(Route {
             petal: 8,
@@ -309,6 +333,9 @@ mod tests {
         assert!(first.routes.iter().all(Option::is_none));
         assert_eq!(first.knobs.inner_fold, 0.5);
         assert!(!first.manual_flight);
+        let lava = decode(r#"{"scene":8,"palette":1}"#).unwrap();
+        assert!(lava.lava_3d());
+        assert_eq!(lava.knobs.cohesion, 1.);
         let legacy:Route=serde_json::from_str(r#"{"enabled":true,"source":4,"target":"zoom","depth":0.25,"curve":"Linear","threshold":0.5,"release":0.5}"#).unwrap();
         assert_eq!(legacy.petal, 0);
     }

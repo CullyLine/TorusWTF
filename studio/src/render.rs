@@ -15,6 +15,19 @@ const SCENE: &str = concat!(
     "\n",
     include_str!("scene.wgsl")
 );
+const CHOIR: &str = concat!(
+    include_str!("globals.wgsl"),
+    "\n",
+    include_str!("orbit.wgsl"),
+    "\n",
+    include_str!("background.wgsl"),
+    "\n",
+    include_str!("embers.wgsl"),
+    "\n",
+    include_str!("liquid.wgsl"),
+    "\n",
+    include_str!("choir.wgsl")
+);
 const POST: &str = concat!(
     include_str!("globals.wgsl"),
     "\n",
@@ -24,7 +37,7 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 #[cfg(test)]
 #[test]
 fn validates_shaders_and_uniform_layout() {
-    for source in [SCENE, POST, mandala::SOURCE] {
+    for source in [SCENE, CHOIR, POST, mandala::SOURCE] {
         let shader = naga::front::wgsl::parse_str(source)
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
         let layout = shader
@@ -70,6 +83,7 @@ pub struct Frame {
     pub bloom: [f32; 4],
     pub framing: [f32; 4],
     pub petals: [[f32; 4]; 24],
+    pub liquid: [f32; 4],
 }
 
 struct Surface {
@@ -82,8 +96,12 @@ struct Resources {
     mandala: mandala::Mandala,
     post: wgpu::RenderPipeline,
     surface: Option<Surface>,
-    pipeline: wgpu::RenderPipeline,
+    scene: ScenePass,
+    choir: ScenePass,
     uniforms: wgpu::Buffer,
+}
+struct ScenePass {
+    pipeline: wgpu::RenderPipeline,
     bindings: wgpu::BindGroup,
 }
 
@@ -116,28 +134,31 @@ pub fn setup(state: &egui_wgpu::RenderState) {
             cache: None,
         })
     };
-    let pipeline = make_pipeline("Torus • world", SCENE, FORMAT);
     let post = make_pipeline("Torus • screen style", POST, state.target_format);
     let uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("Torus • scene parameters"),
         contents: bytemuck::bytes_of(&Frame::default()),
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
     });
-    let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: None,
-        layout: &pipeline.get_bind_group_layout(0),
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: uniforms.as_entire_binding(),
-        }],
-    });
+    let scene_pass = |label, source| {
+        let pipeline = make_pipeline(label, source, FORMAT);
+        let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniforms.as_entire_binding(),
+            }],
+        });
+        ScenePass { pipeline, bindings }
+    };
     state.renderer.write().callback_resources.insert(Resources {
         mandala: mandala::Mandala::new(device, &uniforms),
         post,
         surface: None,
-        pipeline,
+        scene: scene_pass("Torus • world", SCENE),
+        choir: scene_pass("Torus • Lava Choir", CHOIR),
         uniforms,
-        bindings,
     });
 }
 
@@ -203,7 +224,8 @@ impl egui_wgpu::CallbackTrait for Frame {
         }
         let surface = gpu.surface.as_mut().unwrap();
         queue.write_buffer(&gpu.uniforms, 0, bytemuck::bytes_of(self));
-        if self.observer[3] > 0. {
+        let spatial = self.observer[3] > 0.;
+        if spatial && self.tuning[3] == crate::look::MANDALA as f32 {
             let targets = surface
                 .targets
                 .get_or_insert_with(|| mandala::Targets::new(device, size));
@@ -229,8 +251,9 @@ impl egui_wgpu::CallbackTrait for Frame {
             })],
             ..Default::default()
         });
-        pass.set_pipeline(&gpu.pipeline);
-        pass.set_bind_group(0, &gpu.bindings, &[]);
+        let stage = if spatial { &gpu.choir } else { &gpu.scene };
+        pass.set_pipeline(&stage.pipeline);
+        pass.set_bind_group(0, &stage.bindings, &[]);
         pass.draw(0..3, 0..1);
         Vec::new()
     }

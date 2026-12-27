@@ -22,6 +22,7 @@ impl Envelope {
                 || r.target != route.target
                 || r.curve != route.curve
                 || r.petal != route.petal
+                || r.voice != route.voice
         }) {
             *self = Self::default();
         }
@@ -67,12 +68,15 @@ pub struct Engine {
     background: f32,
     travel: [f32; 4],
     choir: Choir,
+    pub liquid: crate::liquid::Liquid,
+    orbit: f32,
     crowns: crate::folds::Crowns,
     pub flight: crate::flight::Flight,
 }
 
 impl Engine {
     pub fn clear_audio(&mut self) {
+        self.liquid.clear_audio();
         self.crowns.clear_audio();
         self.routes = Default::default();
         self.signals.fill(0.);
@@ -111,8 +115,9 @@ impl Engine {
                     Target::NextPalette => look.palette = (look.palette + 1) % PALETTES.len(),
                     Target::NextStyle => look.style = 1 + look.style % (STYLES.len() - 1),
                     Target::NextShot => self.shot += 4.25,
-                    Target::FlyThrough if look.spatial() => self.flight.launch(),
-                    Target::FlyThrough => {}
+                    Target::FlyThrough if look.mandala_3d() => self.flight.launch(),
+                    Target::SplitChoir if look.lava_3d() => self.liquid.split(route.voice),
+                    Target::FlyThrough | Target::SplitChoir => {}
                     _ => unreachable!(),
                 }
             }
@@ -239,7 +244,6 @@ impl Engine {
                     1.,
                 ]
             }),
-            bodies: self.choir.step(elapsed, self.motion, audio, beat),
             ..Frame::default()
         };
         for (slot, chunk) in frame
@@ -258,11 +262,30 @@ impl Engine {
         for (slot, &value) in frame.bars.iter_mut().flatten().zip(bars) {
             *slot = drive(value, k.intensity);
         }
-        if look.spatial() {
-            frame.petals = self.crowns.step(dt, &frame, folds);
-            self.flight.update(dt, look, k, &mut frame);
+        if look.lava_3d() {
+            // Accumulate angular travel so range modulation cannot multiply
+            // a long-running clock and fling the camera around the choir.
+            self.orbit += dt * k.camera_speed * k.travel;
+            frame.eye[3] = self.orbit + self.shot * k.travel;
+            frame.bodies = self.liquid.step(
+                elapsed,
+                self.motion,
+                &frame,
+                [k.stretch, k.split_force, k.cohesion],
+            );
+            frame.liquid = self.liquid.levels();
+            self.flight.orbit_choir(dt, look, k, &mut frame);
         } else {
-            self.flight = Default::default();
+            self.liquid = Default::default();
+            if look.scene == LAVA {
+                frame.bodies = self.choir.step(elapsed, self.motion, audio, beat);
+            }
+            if look.mandala_3d() {
+                frame.petals = self.crowns.step(dt, &frame, folds);
+                self.flight.update(dt, look, k, &mut frame);
+            } else {
+                self.flight = Default::default();
+            }
         }
         frame
     }
@@ -293,6 +316,64 @@ mod tests {
         }
         assert_eq!(look.knobs.middle_fold, 0.5);
     }
+    #[test]
+    fn routed_split_is_local_and_classic_uses_its_own_camera() {
+        let mut engine = Engine::default();
+        let mut look = Look {
+            scene: LAVA,
+            ..Default::default()
+        };
+        look.routes[2] = Some(Route {
+            voice: 3,
+            ..Route::new(9, Target::SplitChoir, 1.)
+        });
+        look.routes[3] = Some(Route::new(9, Target::Cohesion, -0.35));
+        let mut signals = [0.; COUNT];
+        signals[9] = 1.;
+        let mut view = engine.frame(&mut look, 0.02, signals, &[0.; N], &[0.; 36]);
+        assert_eq!(view.liquid, [0., 0., 1., 0.]);
+        assert_eq!(engine.live.cohesion, 0.65);
+        assert_eq!(look.knobs.cohesion, 1.);
+        // A held gate fires once, leaving time for the bodies to regroup.
+        for _ in 0..100 {
+            view = engine.frame(&mut look, 0.02, signals, &[0.; N], &[0.; 36]);
+        }
+        assert_eq!(view.liquid, [0.; 4]);
+        assert!(view.observer[3] > 0.);
+        look.classic_lava = true;
+        let flat = engine.frame(&mut look, 0.02, signals, &[0.; N], &[0.; 36]);
+        assert_eq!(flat.observer[3], 0.);
+        assert!(flat.bodies.iter().all(|b| b[3] > 0.));
+        assert!(!look.spatial());
+    }
+
+    #[test]
+    fn choir_camera_keeps_bursts_in_frame_from_every_angle() {
+        let mut engine = Engine::default();
+        let mut look = Look {
+            scene: LAVA,
+            ..Default::default()
+        };
+        for tick in 0..900 {
+            look.camera = tick / 150;
+            if tick % 80 == 0 {
+                engine.liquid.split(0);
+                engine.flight.orbit(1.1, -0.5);
+            }
+            let hit = if tick % 19 < 4 { 1. } else { 0. };
+            let view = engine.frame(&mut look, 1. / 60., [hit; COUNT], &[0.; N], &[0.; 36]);
+            for [x, y, z, r] in view.bodies {
+                let [a, b, c, f] = view.observer;
+                let dot =
+                    |axis: [f32; 4]| (x - a) * axis[0] + (y - b) * axis[1] + (z - c) * axis[2];
+                for axis in [view.right, view.up] {
+                    let extent = f * dot(axis).abs() + r * f.hypot(1.);
+                    assert!(extent < dot(view.forward), "clipped body on tick {tick}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn drop_can_cue_a_manual_pass_and_classic_mode_exits_it() {
         let mut e = Engine::default();

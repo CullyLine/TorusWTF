@@ -9,6 +9,7 @@ mod host;
 #[cfg(target_arch = "wasm32")]
 #[path = "web_audio.rs"]
 mod host;
+mod liquid;
 mod look;
 mod render;
 mod snapshot;
@@ -46,11 +47,23 @@ impl Studio {
                 .expect("GPU renderer is required"),
         );
         let favorite = look::load();
+        let look = favorite.unwrap_or_default();
+        // Open a shareable performance without modifying a saved look.
+        #[cfg(target_arch = "wasm32")]
+        let look = if cc.integration_info.web_info.location.hash == "#lava-choir" {
+            Look {
+                scene: look::LAVA,
+                palette: 1,
+                ..Look::default()
+            }
+        } else {
+            look
+        };
         Self {
             audio: host::Audio::new(),
             state: Status::default(),
             analyser: analysis::Analysis::new(),
-            look: favorite.unwrap_or_default(),
+            look,
             favorite,
             volume: 0.65,
             unmuted_volume: 0.65,
@@ -125,8 +138,12 @@ impl eframe::App for Studio {
             if ctx.input(|i| i.key_pressed(Key::H)) {
                 self.focus = !self.focus;
             }
-            if self.look.spatial() && ctx.input(|i| i.key_pressed(Key::D) && !i.modifiers.any()) {
+            if self.look.mandala_3d() && ctx.input(|i| i.key_pressed(Key::D) && !i.modifiers.any())
+            {
                 self.engine.flight.launch();
+            }
+            if self.look.lava_3d() && ctx.input(|i| i.key_pressed(Key::B) && !i.modifiers.any()) {
+                self.engine.liquid.split(0);
             }
             if ctx.input(|i| i.key_pressed(Key::F)) {
                 self.toggle_fullscreen(ctx);

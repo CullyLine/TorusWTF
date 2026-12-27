@@ -1,5 +1,5 @@
-//! A single traversal is a move from the front of one flower to the front
-//! of the next. Rebase at the end to keep the coordinates small and precise.
+//! Lava Choir orbits a single volume. A Mandala traversal moves from the
+//! front of one flower to the next, rebasing at the end for precision.
 use crate::{
     look::{Knobs, Look},
     render::Frame,
@@ -17,6 +17,7 @@ pub struct Flight {
     manual: bool,
     drag: [f32; 2],
     hold: f32,
+    clearance: f32,
 }
 
 fn ease(a: f32, b: f32, v: f32) -> f32 {
@@ -43,13 +44,76 @@ impl Flight {
         self.rest = 0.;
     }
 
-    fn advance(&mut self, dt: f32, look: &Look, k: Knobs) -> f32 {
+    fn ease_drag(&mut self, dt: f32) {
         self.hold = (self.hold - dt).max(0.);
         if self.hold == 0. {
             for d in &mut self.drag {
                 *d *= (-dt * 1.62).exp();
             }
         }
+    }
+
+    pub fn orbit_choir(&mut self, dt: f32, look: &Look, k: Knobs, frame: &mut Frame) {
+        self.rest = 0.;
+        self.phase = None;
+        self.ease_drag(dt);
+        let [pan, lift, bank, t] = frame.eye;
+        let sweep = match look.camera {
+            2 => 0.54 * t,
+            4 => 0.24 * t + 0.28 * pan,
+            5 => 0.13 * t,
+            _ => 0.,
+        };
+        let yaw = sweep + 1.55 * pan + self.drag[0];
+        let pitch = (1.42 * lift + self.drag[1]).clamp(-1.45, 1.45);
+        let out = Self::orient(frame, yaw, pitch, 0.73 * bank);
+        let dolly = frame.tuning[0] / k.zoom;
+        // Protect the short side of the frame at default zoom. Project
+        // each sphere onto the two tangent planes of the camera frustum.
+        // Reserve a little more room as the voices launch, then ease back
+        // slowly so quick hits don't cause a series of camera jumps.
+        let focal = 2.42 * Knobs::default().zoom;
+        let slope = focal / 0.93;
+        let mut bound: f32 = 0.;
+        for [x, y, z, r] in frame.bodies {
+            let dot = |axis: [f32; 4]| x * axis[0] + y * axis[1] + z * axis[2];
+            let span = dot(frame.right).abs().max(dot(frame.up).abs());
+            bound = bound.max(span * slope + (r + 0.015) * slope.hypot(1.) - dot(frame.forward));
+        }
+        self.clearance = bound.max(self.clearance - dt * 0.67);
+        let still = 1.74 * slope.hypot(1.);
+        let moving = (3.48 / dolly).clamp(2.44, 5.3).max(self.clearance);
+        let travel = if look.camera == 0 {
+            0.
+        } else {
+            ease(0., 0.35, k.travel)
+        };
+        let distance = still + (moving - still) * travel;
+        frame.observer = [
+            out[0] * distance,
+            out[1] * distance,
+            out[2] * distance,
+            2.42 * k.zoom,
+        ];
+    }
+
+    fn orient(frame: &mut Frame, yaw: f32, pitch: f32, roll: f32) -> [f32; 3] {
+        let (sy, cy) = yaw.sin_cos();
+        let (sp, cp) = pitch.sin_cos();
+        let (sr, cr) = roll.sin_cos();
+        let out = [sy * cp, sp, cy * cp];
+        let right = [cy, 0., -sy];
+        let up = [-sy * sp, cp, -cy * sp];
+        for i in 0..3 {
+            frame.forward[i] = -out[i];
+            frame.right[i] = right[i] * cr + up[i] * sr;
+            frame.up[i] = up[i] * cr - right[i] * sr;
+        }
+        out
+    }
+
+    fn advance(&mut self, dt: f32, look: &Look, k: Knobs) -> f32 {
+        self.ease_drag(dt);
         if self.phase.is_none() {
             if look.manual_flight
                 || !matches!(look.camera, 3 | 4)
@@ -83,6 +147,7 @@ impl Flight {
     }
 
     pub fn update(&mut self, dt: f32, look: &Look, k: Knobs, frame: &mut Frame) {
+        self.clearance = 0.;
         let p = self.advance(dt, look, k);
         // Ease at the endpoints, hold nearly constant speed through the
         // three hoops. Keep the lens inside the clear central aperture.
@@ -93,12 +158,7 @@ impl Flight {
         let yaw = (1.36 * a + self.drag[0]).clamp(-1.32, 1.32) * (1. - dive);
         let pitch = (1.28 * b + self.drag[1]).clamp(-1.14, 1.14) * (1. - dive);
         let roll = c + 0.62 * dive * (p * TAU - 0.8).sin();
-        let (sy, cy) = yaw.sin_cos();
-        let (sp, cp) = pitch.sin_cos();
-        let (sr, cr) = roll.sin_cos();
-        let out = [sy * cp, sp, cy * cp];
-        let right = [cy, 0., -sy];
-        let up = [-sy * sp, cp, -cy * sp];
+        let out = Self::orient(frame, yaw, pitch, roll);
         let wiggle = TAU * p;
         // Short-side focal length, in half-frame units. Widen on entry
         // to keep the next flower and nearby hinge detail in the same shot.
@@ -109,11 +169,6 @@ impl Flight {
             RADIUS * out[2] - REPEAT * travel,
             focal,
         ];
-        for i in 0..3 {
-            frame.forward[i] = -out[i];
-            frame.right[i] = right[i] * cr + up[i] * sr;
-            frame.up[i] = up[i] * cr - right[i] * sr;
-        }
         frame.bloom = [0.17 + 0.21 * k.spacing, travel, REPEAT, inside];
         // From the side, the projected outer hoop is an ellipse whose
         // center drifts toward its near edge. Find the midpoint between

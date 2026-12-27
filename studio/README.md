@@ -16,9 +16,19 @@ Each of the 24 petals has a spring at the hinge and a flexible tip. The inner pe
 
 In **Modulation**, select **Inner fold**, **Middle fold** or **Outer fold** as the target. Choose **All eight** or a single numbered petal. A pale edge marks the selected petal while editing. Its number stays with it as the crown rotates. Positive depth curls the petal toward the camera. Negative depth opens it. For example, try Voice on middle petal 2 at +35% and Snare on middle petal 6 at −45% with Pulse. A single-petal route adds to the crown’s current setting.
 
+## Play Lava Choir in 3D
+
+[Open the Ember look in the beta](https://beta.torus.wtf/#lava-choir). This link starts a fresh performance and leaves your saved look available under **Restore**.
+
+Choose **Scene → Lava Choir → 3D** and drag across the scene to orbit. Try the **Ember** palette with **Cinematic** motion. The camera leaves room for the droplets to separate at the default zoom. **Classic** returns to the earlier spring animation.
+
+Four soft bodies share a smooth surface wherever they touch. Bass stretches the heaviest body and kicks pull it apart. Mids and snare move the second, highs and hats move the smallest, and swells and estimated vocal peaks shape the slowest. Each droplet keeps moving after the attack, then rejoins the core. Tap a meter to split that body, or press **B** to cue all four, even in silence.
+
+**Stretch** lengthens the necks. **Split force** sets how hard the music pulls droplets away. **Cohesion** increases the pull back toward the center. All three accept modulation. To cue a split from a different signal, choose **Modulation → Split choir** and set **Body** to one voice or **All four**. A cue gives that body about one second of motion to split and return before another cue can fire. Speed affects this interval.
+
 ## Shape a performance
 
-- **Scene** opens on Cosmic Mandala. Eightfold crowns counter-rotate over the nebula. Bass pushes the outside crown, midrange and highs unfold inner petals, snare changes the turn, and hats light the tips. Try Flow Field, Torus Field, Volumetric Waveform, Tunnel, Lava Choir, Plasma Globe, Helix, Bloom or Vortex. Wave height appears on the waveform scene. Lava Choir runs four spring-linked bodies with sixteen nodes.
+- **Scene** opens on Cosmic Mandala. Eightfold crowns counter-rotate over the nebula. Bass pushes the outside crown, midrange and highs unfold inner petals, snare changes the turn, and hats light the tips. Try Flow Field, Torus Field, Volumetric Waveform, Tunnel, Lava Choir, Plasma Globe, Helix, Bloom or Vortex. Wave height appears on the waveform scene.
 - **Style** controls the screen effect, brightness, glow, hue, camera, background and accents. Choose Still, Drift, Orbit, Dive, Cinematic or Flow for the camera. Nebula, Starfield, Aurora and Glow each have their own light and speed controls. Select None for a black backdrop.
 - **Modulation** supports twelve independent routes. Choose a route, then pick a signal from the menu or click a live meter. Hover over a meter for its meaning. A checked route is active. Click the cross to remove it.
 - **Double-click a number** to type beyond its slider range, then press Enter. For example, type 325 for 325% Reactivity. Numeric limits are shown on hover. Positive or negative depth adds to the base value. A depth of 50% adds up to 0.5× on a speed control or 50 percentage points on a percent control. Routed controls show a live value and a moving marker.
@@ -33,6 +43,7 @@ In **Modulation**, select **Inner fold**, **Middle fold** or **Outer fold** as t
 | Kick | Zoom | Pulse | Set depth to 12%, threshold to 60% and release to 0.18 s for a short camera punch. |
 | Snare | Emitter burst | Pulse | A 100% depth with a 0.3 s release sends particles out on snare accents. |
 | Tension | Brightness | Soft | Try −20% depth to dim a build-up. |
+| Drop | Split choir | Threshold crossing | Choose All four to scatter the droplets. Try Snare with the Highs body for a smaller accent. |
 | Drop | Next shot | Threshold crossing | A crossing cuts to a new camera position. Cooldown limits repeat cuts. |
 
 Linear follows the input, Soft lifts quiet sounds, and Sharp favors peaks. Gate stays open while the signal is high. Pulse fires once on the rising edge. Release is the time for the envelope to fall to about 37% without new input. The scene, palette, style and shot actions use threshold and cooldown directly.
@@ -42,6 +53,7 @@ Linear follows the input, Soft lifts quiet sounds, and Sharp favors peaks. Gate 
 | Space | Start the demo, play or pause a file, or stop capture |
 | Left and right arrows | Change scene |
 | D | Fly through the 3D Mandala |
+| B | Split all four bodies in 3D Lava Choir |
 | F | Full screen |
 | H | Hide controls |
 | Escape or click the clean view | Return to the editor |

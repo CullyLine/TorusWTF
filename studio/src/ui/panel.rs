@@ -5,6 +5,8 @@ use crate::{
 };
 use Target::*;
 
+const CHOIR: [&str; 5] = ["All four", "Bass", "Mids", "Highs", "Voice"];
+
 fn area(ui: &mut Ui, h: f32) -> Rect {
     ui.allocate_space(vec2(ui.available_width(), h)).1
 }
@@ -266,9 +268,9 @@ impl Studio {
             res.on_hover_text(*name);
         }
 
-        if self.look.scene == look::MANDALA {
+        if matches!(self.look.scene, look::MANDALA | look::LAVA) {
             ui.add_space(4.);
-            self.mandala_controls(ui);
+            self.spatial_controls(ui);
         }
         section(ui, "AUDIO RESPONSE");
         sliders(ui, self, &[Reaction, Intensity, Punch]);
@@ -283,7 +285,13 @@ impl Studio {
                 .color(DIM),
         );
     }
-    fn mandala_controls(&mut self, ui: &mut Ui) {
+    fn spatial_controls(&mut self, ui: &mut Ui) {
+        let lava = self.look.scene == look::LAVA;
+        let classic = if lava {
+            &mut self.look.classic_lava
+        } else {
+            &mut self.look.classic_mandala
+        };
         let row = area(ui, 29.);
         let w = (row.width() - 12.) * 0.25;
         for (i, caption) in ["3D", "Classic"].iter().enumerate() {
@@ -293,15 +301,33 @@ impl Studio {
                 caption,
                 "",
                 caption,
-                self.look.classic_mandala == (i == 1),
+                *classic == (i == 1),
             ) {
-                self.look.classic_mandala = i == 1;
+                *classic = i == 1;
             }
+        }
+        let action = rect(row.right() - 2. * w, row.top(), 2. * w, 29.);
+        if lava {
+            if button(
+                ui,
+                action,
+                "Split all four voices, then draw them back  •  B",
+                "",
+                "Split choir   B",
+                false,
+            ) {
+                *classic = false;
+                self.engine.liquid.split(0);
+            }
+            if !*classic {
+                self.lava_controls(ui);
+            }
+            return;
         }
         let flying = self.engine.flight.active();
         if button(
             ui,
-            rect(row.right() - 2. * w, row.top(), 2. * w, 29.),
+            action,
             "Fly through all three crowns  •  D",
             "",
             if flying {
@@ -311,10 +337,10 @@ impl Studio {
             },
             flying,
         ) {
-            self.look.classic_mandala = false;
+            *classic = false;
             self.engine.flight.launch();
         }
-        if self.look.classic_mandala {
+        if *classic {
             return;
         }
         ui.horizontal(|ui| {
@@ -330,6 +356,51 @@ impl Studio {
         sliders(ui, self, &[Spacing, InnerFold, MiddleFold, OuterFold]);
         ui.label(RichText::new("Highs curl the inner petals. Voice and snare move the middle. Bass and kick drive the outer ring.").color(DIM).size(12.));
     }
+    fn lava_controls(&mut self, ui: &mut Ui) {
+        let levels = self.engine.liquid.levels();
+        let r = area(ui, 30.);
+        let width = (r.width() - 18.) * 0.25;
+        let [low, mid, high] = PALETTES[self.look.palette].1.map(rgb);
+        let voices = [
+            (
+                "Bass stretches the heaviest body. The kick pulls it apart.",
+                low,
+            ),
+            ("Midrange shapes this voice. Snares pull it apart.", mid),
+            ("Treble and hi-hats throw the smallest droplets.", high),
+            (
+                "Swells stretch this body. Vocal peaks pull it apart.",
+                low.lerp_to_gamma(high, 0.5),
+            ),
+        ];
+        for (i, (tip, color)) in voices.into_iter().enumerate() {
+            let name = CHOIR[i + 1];
+            let x = r.left() + (width + 6.) * i as f32;
+            let bar = rect(x, r.bottom() - 6., width, 3.);
+            let meter = press(ui, rect(x, r.top(), width, r.height()), name).on_hover_text(tip);
+            if meter.clicked() {
+                self.engine.liquid.split(i + 1);
+            }
+            label(
+                ui,
+                pos2(x, r.top() + 10.),
+                Align2::LEFT_CENTER,
+                name,
+                12.5,
+                if meter.hovered() { color } else { HI },
+            );
+            ui.painter().rect_filled(bar, 1, LINE);
+            ui.painter()
+                .rect_filled(rect(x, bar.top(), width * levels[i], 3.), 1, color);
+        }
+        sliders(ui, self, &[Stretch, SplitForce, Cohesion]);
+        ui.label(
+            RichText::new("Tap a meter to split one body. Drag the scene to orbit.")
+                .color(DIM)
+                .size(12.),
+        );
+    }
+
     fn style_controls(&mut self, ui: &mut Ui) {
         section(ui, "SCREEN STYLE");
         select(ui, "Effect", &mut self.look.style, &STYLES);
@@ -349,7 +420,8 @@ impl Studio {
     }
 
     fn modulation(&mut self, ui: &mut Ui) {
-        let spatial = self.look.spatial();
+        let mandala = self.look.mandala_3d();
+        let lava = self.look.lava_3d();
         let slots = &mut self.look.routes;
         if slots[self.editing_route].is_none() {
             self.editing_route = slots.iter().position(Option::is_some).unwrap_or(0);
@@ -397,6 +469,8 @@ impl Studio {
                 let mut text = format!("{}    /    {}", SIGNALS[route.source], route.target.name());
                 if route.petal_id().is_some() {
                     text.push_str(&format!(" #{}", route.petal));
+                } else if route.target == SplitChoir && route.voice > 0 {
+                    text.push_str(&format!(" · {}", CHOIR[route.voice]));
                 }
                 if press(ui, pick, "Edit route").clicked() {
                     self.editing_route = i;
@@ -472,6 +546,9 @@ impl Studio {
                     ],
                 );
             }
+            if r.target == SplitChoir {
+                select(ui, "Body", &mut r.voice, &CHOIR);
+            }
             if !r.target.event() {
                 let mut idx = Curve::ALL.iter().position(|c| *c == r.curve).unwrap();
                 select(
@@ -508,7 +585,9 @@ impl Studio {
                 None,
             );
             let hint = match r.target {
-                Spacing | InnerFold | MiddleFold | OuterFold | FlyThrough if !spatial => {
+                Stretch | SplitForce | Cohesion | SplitChoir if !lava => "Choose Lava Choir in 3D for this route.",
+                SplitChoir => "Each rising edge splits the selected bodies. Allow time for the droplets to rejoin.",
+                Spacing | InnerFold | MiddleFold | OuterFold | FlyThrough if !mandala => {
                     "Choose Cosmic Mandala in 3D for this route."
                 }
                 FlyThrough => {

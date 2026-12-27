@@ -23,6 +23,7 @@ struct Globals {
     bloom: vec4f,
     framing: vec4f,
     petals: array<vec4f,24>,
+    liquid: vec4f,
 };
 @group(0) @binding(0) var<uniform> g: Globals;
 

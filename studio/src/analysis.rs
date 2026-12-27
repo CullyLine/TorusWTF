@@ -657,8 +657,7 @@ mod tests {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn demo_music_has_dynamic_pulses_at_different_gains() {
+    fn demo_excerpt() -> (Vec<f32>, usize) {
         use symphonia::core::{audio::SampleBuffer, io::MediaSourceStream, probe::Hint};
         let bytes = include_bytes!("../assets/demo.mp3");
         let stream = MediaSourceStream::new(
@@ -694,6 +693,51 @@ mod tests {
                     .map(|x| x.iter().sum::<f32>() / x.len() as f32),
             );
         }
+        (pcm, rate)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn demo_music_splits_and_rejoins_the_choir_without_manual_cues() {
+        use crate::look::{Look, LAVA};
+        let (pcm, rate) = demo_excerpt();
+        let mut a = Analysis::new();
+        let mut engine = crate::engine::Engine::default();
+        let mut look = Look {
+            scene: LAVA,
+            ..Default::default()
+        };
+        let mut detached = [false; 4];
+        let mut completed = [0; 4];
+        for chunk in pcm.windows(N).step_by(rate / 60) {
+            let samples = chunk.try_into().unwrap();
+            let signals = a.process(samples, rate as f32, 1. / 60.);
+            let frame = engine.frame(&mut look, 1. / 60., signals, samples, &a.bars);
+            for (i, body) in frame.bodies.as_chunks::<4>().0.iter().enumerate() {
+                let gap = |a: &[f32; 4], b: &[f32; 4]| {
+                    (a[0] - b[0]).hypot(a[1] - b[1]).hypot(a[2] - b[2]) - a[3] - b[3]
+                };
+                if body[..2]
+                    .iter()
+                    .all(|p| body[2..].iter().all(|q| gap(p, q) > 0.12))
+                {
+                    detached[i] = true;
+                } else if detached[i] && body.windows(2).all(|w| gap(&w[0], &w[1]) < 0.) {
+                    completed[i] += 1;
+                    detached[i] = false;
+                }
+            }
+        }
+        assert!(
+            completed.iter().all(|&count| count > 1),
+            "split cycles {completed:?}"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn demo_music_has_dynamic_pulses_at_different_gains() {
+        let (pcm, rate) = demo_excerpt();
         for gain in [0.1, 1.0] {
             let mut a = Analysis::new();
             let mut peaks = [0.0_f32; COUNT];

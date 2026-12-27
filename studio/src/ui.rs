@@ -287,7 +287,7 @@ impl Studio {
             let grab = ui
                 .interact(
                     stage.shrink2(vec2(0., 55.)),
-                    ui.id().with("Orbit Mandala"),
+                    ui.id().with("Orbit 3D scene"),
                     Sense::drag(),
                 )
                 .on_hover_cursor(CursorIcon::Grab);
@@ -303,7 +303,7 @@ impl Studio {
         params.screen[1] = stage.height() * ppp;
         // Identify the edited petal only in the routing panel. Keep the
         // performance view and PNG exports free of selection marks.
-        if !clean && self.panel && self.tab == 2 && l.spatial() {
+        if !clean && self.panel && self.tab == 2 && l.mandala_3d() {
             if let Some(id) = l.routes[self.editing_route].and_then(look::Route::petal_id) {
                 params.framing[2] = (id + 1) as f32;
             }
