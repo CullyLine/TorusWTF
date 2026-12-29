@@ -1,5 +1,6 @@
 use super::*;
 mod panel;
+pub(crate) mod presets;
 use crate::look::{PALETTES, SCENES};
 use std::f32::consts::TAU;
 
@@ -385,6 +386,7 @@ impl Studio {
                 .with_clip_rect(r)
                 .galley(r.center() - galley.size() * 0.5, galley, HI);
         }
+        self.preset_dialog(ui.ctx());
     }
 
     fn header(&mut self, ui: &Ui, w: f32) {

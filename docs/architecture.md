@@ -13,7 +13,7 @@ The desktop [entry point](../studio/src/main.rs) starts an `eframe` window. The 
 | Stage | What happens |
 | --- | --- |
 | Input | The platform audio adapter fills the latest 2,048 samples and reports the source, sample rate and playback state. |
-| Analysis | [analysis.rs](../studio/src/analysis.rs) computes 23 live signals and 36 spectrum bars. |
+| Analysis | [analysis.rs](../studio/src/analysis.rs) computes 24 live signals and 36 spectrum bars. |
 | Modulation | [engine.rs](../studio/src/engine.rs) applies routes, handles scene changes and resolves the active layer amounts. |
 | Simulation | [layers.rs](../studio/src/layers.rs) advances each envelope and its clock. The engine updates the camera, petal hinges or liquid bodies as needed. |
 | Drawing | [ui.rs](../studio/src/ui.rs) lays out the stage and controls in `egui`. [render.rs](../studio/src/render.rs) draws the scene into a texture and applies the screen effect. |
@@ -35,6 +35,7 @@ The analyser removes the mean, applies a Hann window and uses RustFFT to transfo
 | --- | --- |
 | Bass, Mids, Highs, Energy, Swell | Band power and loudness over different time spans |
 | Kick, Snare, Hi-hat, Impact, Drums, Shimmer | Sudden spectral changes, frequency spread and decaying peaks |
+| Bass Impact | Sudden low-frequency peaks that exceed the recent groove and carry enough of the overall mix |
 | Voice, Bassline, Lead, Harmony | Harmonic structure, changing articulation and sustained tones |
 | Section, Tension, Drop, Afterglow, Convergence, Silence | Changes relative to recent loudness, brightness and movement across bands |
 | Gather, Echo | Timing predicted from repeated rhythmic attacks |
@@ -45,7 +46,7 @@ These estimates can overlap. For example, a sustained synth chord can activate b
 
 [The catalog](../studio/src/catalog.rs) defines ten scene names, link fragments, suggested palettes and the eight layer slots for each scene. Slot order matches the WGSL code. Each layer stores its signal, mode, amount, threshold, attack, release and enabled state. The [layer editor](../studio/src/ui/panel/layers_panel.rs) changes those settings.
 
-A [look](../studio/src/look.rs) also holds up to twelve modulation routes. Each frame starts from the saved control values plus current edits. Routes add their contributions to a fresh working copy so they cannot accumulate drift. Actions such as a scene cut respond to threshold crossings and a cooldown. Layer amounts are resolved for the final scene after every route has run. This keeps a route tied to its chosen scene even when a later route switches presets.
+A [look](../studio/src/look.rs) also holds up to twelve modulation routes. Each frame starts from the saved control values plus current edits. Routes add their contributions to a fresh working copy so they cannot accumulate drift. Actions such as a scene cut respond to threshold crossings and a cooldown. Layer amounts are resolved for the final scene after every route has run. This keeps a route tied to its chosen scene even when a later route switches visualizers.
 
 Each layer compares its input with the threshold shown in the editor. A lower threshold for rearming prevents rapid toggling near the boundary. Continuous keeps a base presence, Reveal fades with the gate and Burst completes a timed event once per crossing. Solo suppresses the other outputs while their clocks advance. A scene change clears temporary audition state.
 
@@ -59,10 +60,14 @@ Rust writes the `Frame` uniform buffer defined in [render.rs](../studio/src/rend
 - [Cosmic Mandala](../studio/src/render/mandala.rs) uses multisampled color and depth attachments. [Petal springs](../studio/src/folds.rs) drive 24 hinged petals. [The flight controller](../studio/src/flight.rs) moves the camera through the crowns.
 - [Lava Choir](../studio/src/liquid.rs) advances four deformable bodies. [The liquid shader](../studio/src/liquid.wgsl) traces their combined surface along camera rays. [The scene shader](../studio/src/choir.wgsl) adds filaments, shockwaves and other accents.
 
-All paths feed [post.wgsl](../studio/src/post.wgsl) for screen effects. [Snapshot capture](../studio/src/snapshot.rs) hides the controls for a frame, encodes a PNG in Rust and opens a desktop save dialog or a browser download.
+Each of the twelve [backgrounds](../studio/src/background.wgsl) has a separate three-layer mix. Routes to Base, Detail or Particles apply to the corresponding slot of the active background. [The effects engine](../studio/src/engine/effects.rs) updates that mix, the glitch and shockwave pulses, and the scene transition. [Time warp](../studio/src/engine/rewind.rs) keeps a bounded history of scene uniforms. Replaying them leaves audio, live analysis and the effect clocks running.
 
-## Saved looks and compatibility
+All paths feed [post.wgsl](../studio/src/post.wgsl). Feedback, Datamosh and transitions use the previous image. The renderer alternates two textures and holds the outgoing image during a transition. [Echoes](../studio/src/render/echo.rs) samples six smaller captures from before the screen effects, so a delayed copy never contains its own reflection. [Snapshot capture](../studio/src/snapshot.rs) hides the controls for a frame, encodes a PNG in Rust and opens a desktop save dialog or a browser download.
+
+## Local presets and compatibility
 
 [look.rs](../studio/src/look.rs) validates scene indices, signal assignments, layers, routes and control ranges when it reads a look. Serde supplies defaults for missing fields in older Studio saves. Preserve existing scene and signal indices, layer order and serialized field names when changing the catalog.
 
-The browser stores one JSON look under `torus.studio.look.v1` in local storage. Each origin has its own copy. Desktop uses `look.v1.json` in the application configuration directory. A recognized scene fragment such as [#tunnel](https://torus.wtf/#tunnel) starts a fresh look at page load and keeps the saved copy available for Restore.
+The [preset library](../studio/src/ui/presets/library.rs) stores names, looks, optional stage thumbnails and the selected index. The browser uses `torus.studio.presets.v1` in local storage for the current origin. Desktop uses `presets.v1.json` in the application configuration directory. When a library is absent, the old `look.v1` entry appears as **Saved look**. An empty library stays empty after deletion.
+
+Studio opens the last saved or loaded preset. A recognized scene fragment such as [#tunnel](https://torus.wtf/#tunnel) starts a fresh setup for that visit. Export serializes one preset without audio. Import validates the name, settings and thumbnail before adding it to the library.

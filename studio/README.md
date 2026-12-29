@@ -19,7 +19,7 @@ The web app needs WebGPU and graphics acceleration. If a file won't play, try a 
 
 ## Choose a scene
 
-Use **Scene → Preset**, the picker at the top of **Layers**, or the arrow keys. Switching scenes keeps the music and palette. The links below start a fresh look with a suggested palette when the page loads. **Restore** still recalls any look you saved here.
+Use **Scene → Visualizer**, the picker at the top of **Layers**, or the arrow keys. Switching visualizers keeps the music and palette. The links below start a fresh setup with a suggested palette when the page loads. **My Presets** still holds any setups you saved here.
 
 | Scene | Try listening for |
 | --- | --- |
@@ -55,7 +55,32 @@ If an accent rarely appears, open **Modulation** and check **Live signals** duri
 
 In **Scene**, try raising **Punch** for stronger hits or **Intensity** for more movement on sustained sounds. Lower **Zoom** to leave room around the subject. In Volumetric Waveform, use **Wave height** to reduce the peaks. Double-click a slider value to type past its usual range, then press **Enter**. For example, type 325 for 325% Reactivity.
 
-In **Style**, adjust brightness and glow, choose a screen effect and set the camera motion. For a quieter backdrop, turn down **Background light** or choose **None**. Nebula, Starfield, Aurora and Glow share light and speed settings.
+### Layer screen effects in Style
+
+In **Style → Screen**, choose **Octagram Bloom** and set **Style amount** to 0%. For a kaleidoscope that opens on a hit, edit the **Impact → Style amount** route in **Modulation** to use **Soft**, 150% depth and a 0.46 second release.
+
+Under **Accents**, choose a **Glitch** and press **Preview**. Try **Digital Tear** for sideways jolts, **RGB Fracture** for split colors, **Signal Loss** for interference, **Datamosh** for lingering fragments or **Reality Break** for fractured geometry. Glitches work alongside the screen style.
+
+Leave **Glitch amount** at 0% and select **+ Bass Impact** for brief bursts. This adds a Pulse route for low hits that stand out from the recent groove. Choose **Edit Bass Impact** to adjust it. For more frequent hits, change the signal to **Kick**. For attacks across the spectrum, use **Impact**.
+
+| Control | Try this |
+| --- | --- |
+| Feedback | Route Afterglow here to leave trails after a loud passage. |
+| Shockwave | Select **Preview shockwave** to send a ripple across the screen. Route Drop here with Pulse to time it to the music. |
+| Time warp | Move from live at 0% through slow motion to a freeze at 100%. At 200%, the scene rewinds up to two seconds and holds. Return to 0% to catch up. Audio keeps playing. |
+| Flash, Emitter burst, Focus blur | Add a flash, release particles or soften the image for a moment. |
+
+Back in **Style → Screen**, choose the camera motion. Under **Scene changes**, choose a **Transition** and switch visualizers with the arrow keys. Try **Dissolve**, **Singularity** or **Portal**. Choose **Cut** to switch immediately.
+
+### Mix the background
+
+In **Style → Background**, set **World** to **Infinite Mandala**. Select **Sacred lace**, set **Signal** to **Harmony** and choose **Reveal**. Adjust **Threshold** until the pattern appears on chords. Use the eye, percentage and preview triangle to mute, mix and test each layer.
+
+Each world remembers its three layers, including their modes, signals and timing. **+ Modulate amount** adds a route to the same layer position in whichever world is active. For example, a route to **Sky • Detail** changes the second layer when you switch worlds.
+
+Try **Liquid Cosmos**, **Neural Universe**, **Fractal Cathedral**, **Event Horizon**, **Bioluminescence**, **Digital Rain** or **Echoes**. **Nebula**, **Starfield**, **Aurora** and **Glow** also have independent layers. Choose **None** for a dark stage.
+
+Adjust **Background light** and **Background speed** first. For more detail, increase **Density** or change **Background scale**. **Depth** controls parallax as the camera moves. Use negative **Rotation** to turn the other way. Raise **Gravity** to push particles outward on a kick and watch them settle back.
 
 ### Fly through Cosmic Mandala
 
@@ -87,9 +112,18 @@ A modulation route uses a signal to change a control or trigger an action. The t
 | Kick → Zoom | Use Pulse at 12% depth, 60% threshold and a 0.18 second release for a short push forward. |
 | Tension → Brightness | Use Soft at −20% depth to dim a build. |
 
-## Save and perform
+## Save a preset
 
-**Save look** replaces the one saved setup, including all ten mixes and their routes. **Restore** reloads it. **Scene → Defaults** resets the working look to Cosmic Mandala and leaves the saved copy intact. Each browser profile and site has its own storage. A look saved on the beta stays there. The desktop app keeps its own copy.
+Select **+ Save** at the bottom of the panel, enter a name and press **Enter**. Studio captures a thumbnail of the stage without the controls. The preset keeps the visual settings, all ten scene mixes, background layers and modulation routes. Audio stays out of the preset.
+
+- Open **My Presets** and select a thumbnail or **Load**. Music keeps playing. Studio opens your last saved or loaded preset on the next visit unless you follow a scene link.
+- Choose **Try Geometry Heaven II** or [open the mix on beta](https://beta.torus.wtf/#geometry-heaven-ii) to preview Cosmic Mandala with the kaleidoscope, bass glitches and shockwaves. Use **+ Save** if you want to keep it.
+- Open **•••** to **Rename**, **Duplicate**, **Update**, **Export** or **Delete**. Confirm an update to replace the preset with your current settings. Deleting also requires confirmation.
+- **Export** saves one preset as JSON. **Import** checks a JSON file and adds the preset to your library. Export favorites before clearing site data.
+
+Each browser profile, site and desktop installation keeps its own library. Your earlier Studio setup appears as **Saved look**. **Scene → Defaults** resets the current controls without changing your library.
+
+## Keyboard shortcuts
 
 | Key | Action |
 | --- | --- |

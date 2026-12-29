@@ -117,7 +117,188 @@ fn mix_row(ui: &mut Ui, layer: &mut Layer, name: &str, presence: f32) -> (bool, 
     (edit.clicked(), active && audition.clicked())
 }
 
+fn envelope_controls(
+    ui: &mut Ui,
+    layer: &mut Layer,
+    signals: &[f32; crate::analysis::COUNT],
+    live: Option<f32>,
+) {
+    ui.add_space(3.);
+    select(ui, "Signal", &mut layer.source, &SIGNALS);
+    ui.label(RichText::new(HINTS[layer.source]).size(12.).color(DIM));
+    let row = area(ui, 28.);
+    let unit = (row.width() - 8.) / 10.;
+    let mut left = row.left();
+    for (mode, share) in [
+        (Mode::Continuous, 4.),
+        (Mode::Reveal, 3.),
+        (Mode::Burst, 3.),
+    ] {
+        let box_ = rect(left, row.top(), unit * share, 28.);
+        if button(ui, box_, mode.name(), "", mode.name(), layer.mode == mode) {
+            layer.mode = mode;
+        }
+        left += box_.width() + 4.;
+    }
+    let info = match layer.mode {
+        Mode::Continuous => "Always visible. The signal drives movement.",
+        Mode::Reveal => "Appears above the threshold and fades back out.",
+        Mode::Burst => "One pulse per crossing. It ends even on a held note.",
+    };
+    ui.label(RichText::new(info).size(12.).color(tint(layer.mode)));
+    slider(
+        ui,
+        "Amount",
+        &mut layer.amount,
+        0.0..=1.,
+        0.0..=2.,
+        "%",
+        live,
+    );
+    slider(
+        ui,
+        "Threshold",
+        &mut layer.threshold,
+        0.0..=1.,
+        0.0..=1.,
+        "%",
+        Some(signals[layer.source]),
+    );
+    slider(
+        ui,
+        "Attack",
+        &mut layer.attack,
+        0.0..=1.,
+        0.0..=3.,
+        " s",
+        None,
+    );
+    slider(
+        ui,
+        "Release",
+        &mut layer.release,
+        0.01..=3.,
+        0.01..=10.,
+        " s",
+        None,
+    );
+}
+
 impl Studio {
+    pub(super) fn background_controls(&mut self, ui: &mut Ui) {
+        let last = self.look.background;
+        select(ui, "World", &mut self.look.background, &BACKGROUNDS);
+        let bg = self.look.background;
+        if last != bg {
+            self.sky_edit = None;
+        }
+        if bg == 0 {
+            ui.label(RichText::new("Choose a world to mix its three layers.").color(DIM));
+            return;
+        }
+        let names = look::SKY_NAMES[bg];
+        if let Some(i) = self.sky_edit {
+            let bar = area(ui, 29.);
+            let back = rect(bar.left(), bar.top(), 67., 29.);
+            if button(ui, back, "All background layers", "", "‹ Back", false) {
+                self.sky_edit = None;
+                return;
+            }
+            label(
+                ui,
+                pos2(back.right() + 9., bar.center().y),
+                Align2::LEFT_CENTER,
+                names[i],
+                13.,
+                HI,
+            );
+            if button(
+                ui,
+                rect(bar.right() - 64., bar.top(), 64., 29.),
+                "Restore layer defaults",
+                "",
+                "Reset",
+                false,
+            ) {
+                self.look.skies[bg][i] = look::default_skies()[bg][i];
+                self.engine.effects.sky_mixer.reset_layer(i);
+            }
+            let target = [SkyBase, SkyDetail, SkyDust][i];
+            let routed = self
+                .look
+                .routes
+                .iter()
+                .flatten()
+                .any(|r| r.enabled && r.target == target);
+            let layer = &mut self.look.skies[bg][i];
+            let row = area(ui, 28.);
+            if button(
+                ui,
+                rect(row.left(), row.top(), 79., 28.),
+                "Enable layer",
+                "",
+                if layer.enabled { "On" } else { "Off" },
+                layer.enabled,
+            ) {
+                layer.enabled = !layer.enabled;
+            }
+            if button(
+                ui,
+                rect(row.right() - 113., row.top(), 113., 28.),
+                "Preview layer",
+                "Play",
+                "Preview",
+                false,
+            ) {
+                self.engine.effects.sky_preview = Some(i);
+            }
+            envelope_controls(
+                ui,
+                layer,
+                &self.engine.signals,
+                routed.then_some(*target.knob(&mut self.engine.live)),
+            );
+            let add = area(ui, 28.);
+            if button(
+                ui,
+                add,
+                "Route to the same slot in any world",
+                "",
+                "+ Modulate amount",
+                false,
+            ) {
+                let source = layer.source;
+                self.add_layer_route(i, target, source);
+            }
+            return;
+        }
+        sliders(ui, self, &[BackgroundLight, BackgroundSpeed]);
+        section(ui, "BACKGROUND LAYERS");
+        for (id, name) in names.into_iter().enumerate() {
+            let presence = self.engine.effects.meters[id];
+            let (edit, audition) = ui
+                .push_id(("sky", bg, id), |ui| {
+                    mix_row(ui, &mut self.look.skies[bg][id], name, presence)
+                })
+                .inner;
+            if edit {
+                self.sky_edit = Some(id);
+            }
+            if audition {
+                self.engine.effects.sky_preview = Some(id);
+            }
+        }
+        section(ui, "SPACE & MOTION");
+        sliders(ui, self, &[Density, Parallax, SkyScale, Rotation, Gravity]);
+        ui.label(
+            RichText::new(
+                "Gravity pushes particles out on kicks and pulls them back between beats.",
+            )
+            .size(12.)
+            .color(DIM),
+        );
+    }
+
     pub(crate) fn open_layers(&mut self, active: bool) {
         self.tab = if active { 3 } else { 0 };
         self.editing_layer = None;
@@ -279,64 +460,11 @@ impl Studio {
             }
             self.engine.preview = Some(id);
         }
-        ui.add_space(3.);
-        select(ui, "Signal", &mut layer.source, &SIGNALS);
-        ui.label(RichText::new(HINTS[layer.source]).size(12.).color(DIM));
-        let row = area(ui, 28.);
-        let unit = (row.width() - 8.) / 10.;
-        let mut left = row.left();
-        for (mode, share) in [
-            (Mode::Continuous, 4.),
-            (Mode::Reveal, 3.),
-            (Mode::Burst, 3.),
-        ] {
-            let box_ = rect(left, row.top(), unit * share, 28.);
-            if button(ui, box_, mode.name(), "", mode.name(), layer.mode == mode) {
-                layer.mode = mode;
-            }
-            left += box_.width() + 4.;
-        }
-        let info = match layer.mode {
-            Mode::Continuous => "Always visible. The signal drives movement.",
-            Mode::Reveal => "Appears above the threshold and fades back out.",
-            Mode::Burst => "One pulse per crossing. It ends even on a held note.",
-        };
-        ui.label(RichText::new(info).size(12.).color(tint(layer.mode)));
-        slider(
+        envelope_controls(
             ui,
-            "Amount",
-            &mut layer.amount,
-            0.0..=1.,
-            0.0..=2.,
-            "%",
+            layer,
+            &self.engine.signals,
             routed.then_some(self.engine.layer_amounts[id]),
-        );
-        slider(
-            ui,
-            "Threshold",
-            &mut layer.threshold,
-            0.0..=1.,
-            0.0..=1.,
-            "%",
-            Some(self.engine.signals[layer.source]),
-        );
-        slider(
-            ui,
-            "Attack",
-            &mut layer.attack,
-            0.0..=1.,
-            0.0..=3.,
-            " s",
-            None,
-        );
-        slider(
-            ui,
-            "Release",
-            &mut layer.release,
-            0.01..=3.,
-            0.01..=10.,
-            " s",
-            None,
         );
         let add = area(ui, 28.);
         if button(
@@ -347,18 +475,19 @@ impl Studio {
             "+ Modulate amount",
             false,
         ) {
-            self.add_layer_route(id, target);
+            let source = layer.source;
+            self.add_layer_route(id, target, source);
         }
     }
 
-    fn add_layer_route(&mut self, id: usize, target: Target) {
+    fn add_layer_route(&mut self, id: usize, target: Target, source: usize) {
         let Some(index) = self.look.routes.iter().position(Option::is_none) else {
             self.notify("All 12 routes are in use. Remove one in Modulation first.");
             return;
         };
         self.look.routes[index] = Some(Route {
             layer: id,
-            ..Route::new(self.look.layers()[id].source, target, 0.5)
+            ..Route::new(source, target, 0.5)
         });
         self.editing_route = index;
         self.open_layers(false);

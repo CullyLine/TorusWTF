@@ -1,8 +1,14 @@
 use eframe::{egui, egui_wgpu, wgpu};
 use wgpu::util::DeviceExt;
+mod echo;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod layer_tests;
 mod mandala;
+const BLIT: &str = concat!(
+    include_str!("globals.wgsl"),
+    "\n",
+    include_str!("present.wgsl")
+);
 
 const SCENE: &str = concat!(
     include_str!("globals.wgsl"),
@@ -37,7 +43,7 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 #[cfg(test)]
 #[test]
 fn validates_shaders_and_uniform_layout() {
-    for source in [SCENE, CHOIR, POST, mandala::SOURCE] {
+    for source in [SCENE, CHOIR, POST, BLIT, mandala::SOURCE] {
         let shader = naga::front::wgsl::parse_str(source)
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
         let layout = shader
@@ -85,6 +91,13 @@ pub struct Frame {
     pub petals: [[f32; 4]; 24],
     pub liquid: [f32; 4],
     pub layers: [[f32; 4]; crate::layers::COUNT],
+    pub distortion: [f32; 4],
+    pub trace: [f32; 4],
+    pub transition: [f32; 4],
+    pub sky: [f32; 4],
+    pub sky_mix: [f32; 4],
+    pub sky_drive: [f32; 4],
+    pub sky_time: [f32; 4],
 }
 
 struct Surface {
@@ -92,10 +105,25 @@ struct Surface {
     size: [u32; 2],
     view: wgpu::TextureView,
     bindings: wgpu::BindGroup,
+    history: Option<History>,
+    echo: echo::Echo,
+}
+// Previous and next are separate textures: no sampling the render attachment.
+// Only allocate them for a look that uses time-based compositing.
+struct History {
+    views: [wgpu::TextureView; 2],
+    inputs: [wgpu::BindGroup; 2],
+    outputs: [wgpu::BindGroup; 2],
+    read: usize,
+    shown: usize,
 }
 struct Resources {
     mandala: mandala::Mandala,
     post: wgpu::RenderPipeline,
+    composite: wgpu::RenderPipeline,
+    present: wgpu::RenderPipeline,
+    downsample: wgpu::RenderPipeline,
+    sampler: wgpu::Sampler,
     surface: Option<Surface>,
     scene: ScenePass,
     choir: ScenePass,
@@ -139,6 +167,140 @@ fn make_pipeline(
     })
 }
 
+fn target(device: &wgpu::Device, size: [u32; 2]) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("Torus • visual buffer"),
+            size: wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        })
+        .create_view(&Default::default())
+}
+
+fn blit_bindings(
+    device: &wgpu::Device,
+    pipe: &wgpu::RenderPipeline,
+    sampler: &wgpu::Sampler,
+    view: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("Torus • blit"),
+        layout: &pipe.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    })
+}
+
+fn inputs(
+    device: &wgpu::Device,
+    gpu: &Resources,
+    stage: &wgpu::TextureView,
+    atlas: &wgpu::TextureView,
+    previous: Option<&wgpu::TextureView>,
+) -> wgpu::BindGroup {
+    let pipeline = if previous.is_some() {
+        &gpu.composite
+    } else {
+        &gpu.post
+    };
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("Torus • compositor inputs"),
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: gpu.uniforms.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(stage),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(&gpu.sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(atlas),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(previous.unwrap_or(stage)),
+            },
+        ],
+    })
+}
+
+impl History {
+    fn new(
+        device: &wgpu::Device,
+        gpu: &Resources,
+        stage: &wgpu::TextureView,
+        atlas: &wgpu::TextureView,
+        size: [u32; 2],
+    ) -> Self {
+        let views = std::array::from_fn(|_| target(device, size));
+        let inputs = views
+            .each_ref()
+            .map(|view| inputs(device, gpu, stage, atlas, Some(view)));
+        let outputs = views
+            .each_ref()
+            .map(|view| blit_bindings(device, &gpu.present, &gpu.sampler, view));
+        Self {
+            views,
+            inputs,
+            outputs,
+            read: 0,
+            shown: 0,
+        }
+    }
+
+    fn draw(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        pipe: &wgpu::RenderPipeline,
+        transitioning: bool,
+    ) {
+        self.shown = 1 - self.read;
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Torus • temporal composite"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &self.views[self.shown],
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(pipe);
+        pass.set_bind_group(0, &self.inputs[self.read], &[]);
+        pass.draw(0..3, 0..1);
+        // During a portal/dissolve, keep the outgoing scene frozen.
+        if !transitioning {
+            self.read = self.shown;
+        }
+    }
+}
+
 pub fn setup(state: &egui_wgpu::RenderState) {
     let device = &state.device;
     let post = make_pipeline(device, "Torus • screen style", POST, state.target_format);
@@ -162,6 +324,14 @@ pub fn setup(state: &egui_wgpu::RenderState) {
     state.renderer.write().callback_resources.insert(Resources {
         mandala: mandala::Mandala::new(device, &uniforms),
         post,
+        composite: make_pipeline(device, "Torus • feedback", POST, FORMAT),
+        present: make_pipeline(device, "Torus • present", BLIT, state.target_format),
+        downsample: make_pipeline(device, "Torus • delay", BLIT, FORMAT),
+        sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        }),
         surface: None,
         scene: scene_pass("Torus • world", SCENE),
         choir: scene_pass("Torus • Lava Choir", CHOIR),
@@ -182,80 +352,73 @@ impl egui_wgpu::CallbackTrait for Frame {
         let [w, h, _, _] = self.screen;
         let scale = (device.limits().max_texture_dimension_2d as f32 / w.max(h)).min(1.);
         let size = [w, h].map(|v| (v * scale).round().max(1.) as u32);
-        if gpu.surface.as_ref().is_none_or(|s| s.size != size) {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("Torus • stage"),
-                size: wgpu::Extent3d {
-                    width: size[0],
-                    height: size[1],
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: FORMAT,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            });
-            let view = texture.create_view(&Default::default());
-            let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-                mag_filter: wgpu::FilterMode::Linear,
-                min_filter: wgpu::FilterMode::Linear,
-                ..Default::default()
-            });
-            let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: None,
-                layout: &gpu.post.get_bind_group_layout(0),
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: gpu.uniforms.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(&view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::Sampler(&sampler),
-                    },
-                ],
-            });
+        let want_echo = self.lens[2] == crate::look::ECHOES as f32;
+        let resize = gpu
+            .surface
+            .as_ref()
+            .is_none_or(|s| s.size != size || s.echo.active() != want_echo);
+        if resize {
+            let view = target(device, size);
+            let echo = echo::Echo::new(device, gpu, &view, size, want_echo);
+            let bindings = inputs(device, gpu, &view, &echo.atlas, None);
             gpu.surface = Some(Surface {
                 targets: None,
                 size,
                 view,
                 bindings,
+                history: None,
+                echo,
             });
         }
+        let mut frame = *self;
+        let temporal = self.trace[3] > 0.;
+        let surface = gpu.surface.as_ref().unwrap();
+        if temporal && surface.history.is_none() {
+            let history = History::new(device, gpu, &surface.view, &surface.echo.atlas, size);
+            gpu.surface.as_mut().unwrap().history = Some(history);
+            frame.transition[2] = 0.;
+        }
         let surface = gpu.surface.as_mut().unwrap();
-        queue.write_buffer(&gpu.uniforms, 0, bytemuck::bytes_of(self));
+        if !temporal {
+            surface.history = None;
+        }
+        let capture = surface.echo.advance(&mut frame);
+        queue.write_buffer(&gpu.uniforms, 0, bytemuck::bytes_of(&frame));
         let spatial = self.observer[3] > 0.;
         if spatial && self.tuning[3] == crate::look::MANDALA as f32 {
             let targets = surface
                 .targets
                 .get_or_insert_with(|| mandala::Targets::new(device, size));
             gpu.mandala.draw(encoder, &surface.view, targets, self);
-            return Vec::new();
+        } else {
+            surface.targets = None;
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Torus • world pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &surface.view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            let stage = if spatial { &gpu.choir } else { &gpu.scene };
+            pass.set_pipeline(&stage.pipeline);
+            pass.set_bind_group(0, &stage.bindings, &[]);
+            pass.draw(0..3, 0..1);
         }
-        surface.targets = None;
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Torus • world pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &surface.view,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
-        let stage = if spatial { &gpu.choir } else { &gpu.scene };
-        pass.set_pipeline(&stage.pipeline);
-        pass.set_bind_group(0, &stage.bindings, &[]);
-        pass.draw(0..3, 0..1);
+        if capture {
+            surface.echo.record(encoder, &gpu.downsample);
+        }
+        if let Some(history) = surface.history.as_mut() {
+            history.draw(
+                encoder,
+                &gpu.composite,
+                frame.transition[1] < 1. && frame.transition[2] > 0.,
+            );
+        }
         Vec::new()
     }
     fn paint(
@@ -265,8 +428,14 @@ impl egui_wgpu::CallbackTrait for Frame {
         resources: &egui_wgpu::CallbackResources,
     ) {
         let gpu = resources.get::<Resources>().unwrap();
-        pass.set_pipeline(&gpu.post);
-        pass.set_bind_group(0, &gpu.surface.as_ref().unwrap().bindings, &[]);
+        let surface = gpu.surface.as_ref().unwrap();
+        if let Some(history) = &surface.history {
+            pass.set_pipeline(&gpu.present);
+            pass.set_bind_group(0, &history.outputs[history.shown], &[]);
+        } else {
+            pass.set_pipeline(&gpu.post);
+            pass.set_bind_group(0, &surface.bindings, &[]);
+        }
         pass.draw(0..3, 0..1);
     }
 }

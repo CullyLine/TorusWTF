@@ -27,7 +27,83 @@ pub const STYLES: [&str; 11] = [
     "Firefly Hug",
     "Velvet Aurora",
 ];
-pub const BACKGROUNDS: [&str; 5] = ["None", "Nebula", "Starfield", "Aurora", "Glow"];
+pub const GLITCHES: [&str; 5] = [
+    "Digital Tear",
+    "RGB Fracture",
+    "Signal Loss",
+    "Datamosh",
+    "Reality Break",
+];
+pub const TRANSITIONS: [&str; 4] = ["Cut", "Dissolve", "Singularity", "Portal"];
+pub const BACKGROUNDS: [&str; 13] = [
+    "None",
+    "Nebula",
+    "Starfield",
+    "Aurora",
+    "Glow",
+    "Infinite Mandala",
+    "Liquid Cosmos",
+    "Neural Universe",
+    "Fractal Cathedral",
+    "Event Horizon",
+    "Bioluminescence",
+    "Digital Rain",
+    "Echoes",
+];
+pub const ECHOES: usize = BACKGROUNDS.len() - 1;
+pub const SKY_NAMES: [[&str; 3]; BACKGROUNDS.len()] = [
+    ["", "", ""],
+    ["Gas clouds", "Stars", "Dust"],
+    ["Distant stars", "Near stars", "Dust"],
+    ["Far curtain", "Near curtain", "Stars"],
+    ["Cool halo", "Warm halo", "Haze"],
+    ["Lotus wheels", "Sacred lace", "Orbit pearls"],
+    ["Cloud bands", "Silk currents", "Ion mist"],
+    ["Axons", "Synapses", "Sparks"],
+    ["Vaults", "Rose windows", "Prism dust"],
+    ["Photon rings", "Accretion disk", "Lensed stars"],
+    ["Bells", "Tentacles", "Spores"],
+    ["Code columns", "Tracers", "Bytes"],
+    ["Near echo", "Far echo", "Stardust"],
+];
+
+pub type Skies = [[Layer; 3]; BACKGROUNDS.len()];
+pub fn default_skies() -> Skies {
+    use layers::Mode::{Burst, Continuous, Reveal};
+    let sources = [
+        [0, 1, 2],
+        [10, 11, 5],
+        [7, 0, 5],
+        [10, 1, 11],
+        [0, 1, 7],
+        [7, 22, 5],
+        [14, 10, 11],
+        [1, 13, 3],
+        [7, 22, 11],
+        [14, 0, 6],
+        [1, 10, 5],
+        [14, 2, 4],
+        [7, 17, 11],
+    ];
+    std::array::from_fn(|i| {
+        let [a, b, c] = sources[i];
+        let detail = if matches!(i, 5 | 7 | 8 | 10) {
+            Reveal
+        } else {
+            Continuous
+        };
+        let particles = if matches!(i, 5 | 7 | 9 | 11) {
+            Burst
+        } else {
+            Continuous
+        };
+        [
+            Layer::new(a, Continuous, 1., 0.05, 0.1, 0.55),
+            Layer::new(b, detail, 1., 0.21, 0.12, 0.68),
+            Layer::new(c, particles, 1., 0.26, 0.02, 0.36),
+        ]
+    })
+}
 pub const CAMERAS: [&str; 6] = ["Still", "Drift", "Orbit", "Dive", "Cinematic", "Flow"];
 pub const SLOTS: usize = 12;
 pub const MANDALA: usize = 3;
@@ -106,6 +182,14 @@ controls!(
     Amount amount "Style amount" 0. 0. 1. 2.,
     BackgroundLight background_light "Background light" 0.56 0. 1. 3.,
     BackgroundSpeed background_speed "Background speed" 0.8 0. 2. 6.,
+    Density density "Density" 1. 0. 2. 3.,
+    Parallax parallax "Depth" 1. 0. 2. 3.,
+    SkyScale sky_scale "Background scale" 1. 0.2 2. 4.,
+    Rotation rotation "Rotation" 0. -1. 1. 3.,
+    Gravity gravity "Gravity" 0. 0. 1. 2.,
+    SkyBase sky_base "Sky • Base" 1. 0. 1. 2.,
+    SkyDetail sky_detail "Sky • Detail" 1. 0. 1. 2.,
+    SkyDust sky_dust "Sky • Particles" 1. 0. 1. 2.,
     CameraSpeed camera_speed "Camera speed" 0.62 0. 2. 8.,
     Travel travel "Camera range" 0.84 0. 1. 2.,
     Recoil recoil "Kick motion" 0.5 0. 1. 3.,
@@ -113,6 +197,10 @@ controls!(
     Flash flash "Flash" 0. 0. 1. 2.,
     Burst burst "Emitter burst" 0. 0. 1. 4.,
     Hue hue "Hue shift" 0. 0. 1. 4.,
+    Glitch glitch "Glitch amount" 0. 0. 1. 2.,
+    Feedback feedback "Feedback" 0. 0. 1. 1.,
+    Shockwave shockwave "Shockwave" 0. 0. 1. 2.,
+    TimeWarp time_warp "Time warp" 0. 0. 2. 2.,
 );
 impl Target {
     pub fn layer_scene(self) -> Option<usize> {
@@ -128,10 +216,11 @@ impl Target {
         }
     }
     pub fn floor(self) -> f32 {
-        if self == Self::Zoom {
-            0.08
-        } else {
-            0.
+        match self {
+            Self::Zoom => 0.08,
+            Self::SkyScale => 0.2,
+            Self::Rotation => -3.,
+            _ => 0.,
         }
     }
     pub fn event(self) -> bool {
@@ -204,6 +293,12 @@ pub struct Look {
     pub style: usize,
     #[serde(default)]
     pub background: usize,
+    #[serde(default = "default_skies")]
+    pub skies: Skies,
+    #[serde(default)]
+    pub glitch_type: usize,
+    #[serde(default)]
+    pub transition: usize,
     #[serde(default)]
     pub camera: usize,
     #[serde(default)]
@@ -233,10 +328,50 @@ impl Default for Look {
             palette: 0,
             style: 5,
             background: 1,
+            skies: default_skies(),
+            glitch_type: 0,
+            transition: 0,
             camera: 4,
             routes,
             knobs: Knobs::default(),
         }
+    }
+}
+
+pub fn geometry_heaven() -> Look {
+    let mut look = Look {
+        background: 5,
+        glitch_type: 1,
+        transition: 3,
+        ..Look::default()
+    };
+    look.knobs.rotation = -0.23;
+    look.knobs.background_light = 0.69;
+    look.routes[0] = Some(Route {
+        curve: Curve::Soft,
+        release: 0.46,
+        ..Route::new(6, Target::Amount, 1.5)
+    });
+    look.routes[2] = Some(bass_glitch());
+    look.routes[3] = Some(Route {
+        curve: Curve::Pulse,
+        threshold: 0.57,
+        release: 0.15,
+        ..Route::new(9, Target::Shockwave, 1.2)
+    });
+    look.routes[4] = Some(Route {
+        release: 0.42,
+        ..Route::new(17, Target::Feedback, 0.74)
+    });
+    look
+}
+
+pub fn bass_glitch() -> Route {
+    Route {
+        curve: Curve::Pulse,
+        threshold: 0.56,
+        release: 0.12,
+        ..Route::new(crate::analysis::BASS_IMPACT, Target::Glitch, 0.9)
     }
 }
 
@@ -259,6 +394,9 @@ impl Look {
 
     #[cfg(any(test, target_arch = "wasm32"))]
     pub fn from_hash(hash: &str) -> Option<Self> {
+        if hash == "#geometry-heaven-ii" {
+            return Some(geometry_heaven());
+        }
         let scene = PRESETS.iter().position(|p| p.hash == hash)?;
         Some(Self {
             scene,
@@ -276,12 +414,15 @@ impl Look {
     pub fn mandala_3d(&self) -> bool {
         self.scene == MANDALA && !self.classic_mandala
     }
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         let mut values = self.knobs;
         self.scene < SCENES.len()
             && self.palette < PALETTES.len()
             && self.style < STYLES.len()
             && self.background < BACKGROUNDS.len()
+            && self.glitch_type < GLITCHES.len()
+            && self.transition < TRANSITIONS.len()
+            && self.skies.iter().flatten().all(Layer::valid)
             && self.camera < CAMERAS.len()
             && self.mixes.all().into_iter().flatten().all(Layer::valid)
             && self.routes.iter().flatten().all(|r| r.valid())
@@ -295,49 +436,42 @@ fn decode(text: &str) -> Option<Look> {
     serde_json::from_str(text).ok().filter(Look::valid)
 }
 
-pub fn load() -> Option<Look> {
-    decode(&storage::read()?)
-}
-
-pub fn save(look: &Look) -> Option<()> {
-    if !look.valid() {
-        return None;
-    }
-    storage::write(&serde_json::to_string(look).ok()?)
+pub fn legacy_look() -> Option<Look> {
+    decode(&storage::read("look.v1")?)
 }
 
 #[cfg(target_arch = "wasm32")]
-mod storage {
-    const KEY: &str = "torus.studio.look.v1";
-
+pub(crate) mod storage {
     fn local() -> Option<web_sys::Storage> {
         web_sys::window()?.local_storage().ok()?
     }
 
-    pub fn read() -> Option<String> {
-        local()?.get_item(KEY).ok()?
+    pub fn read(slot: &str) -> Option<String> {
+        local()?.get_item(&format!("torus.studio.{slot}")).ok()?
     }
 
-    pub fn write(text: &str) -> Option<()> {
-        local()?.set_item(KEY, text).ok()
+    pub fn write(slot: &str, text: &str) -> Option<()> {
+        local()?
+            .set_item(&format!("torus.studio.{slot}"), text)
+            .ok()
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-mod storage {
+pub(crate) mod storage {
     use std::{fs, path::PathBuf};
 
-    fn path() -> Option<PathBuf> {
+    fn path(slot: &str) -> Option<PathBuf> {
         let app = directories::ProjectDirs::from("wtf", "Torus", "Torus Studio")?;
-        Some(app.config_dir().join("look.v1.json"))
+        Some(app.config_dir().join(format!("{slot}.json")))
     }
 
-    pub fn read() -> Option<String> {
-        fs::read_to_string(path()?).ok()
+    pub fn read(slot: &str) -> Option<String> {
+        fs::read_to_string(path(slot)?).ok()
     }
 
-    pub fn write(text: &str) -> Option<()> {
-        let path = path()?;
+    pub fn write(slot: &str, text: &str) -> Option<()> {
+        let path = path(slot)?;
         fs::create_dir_all(path.parent()?).ok()?;
         // Keep the previous look intact if a write is interrupted.
         let temp = path.with_extension(format!("{}.tmp", std::process::id()));
@@ -349,6 +483,19 @@ mod storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn geometry_heaven_opens_without_a_local_library_and_round_trips() {
+        let demo = Look::from_hash("#geometry-heaven-ii").unwrap();
+        assert_eq!(demo, geometry_heaven());
+        assert_eq!(demo.knobs.amount, 0.);
+        assert_eq!(demo.style, 5);
+        let route = demo.routes[0].unwrap();
+        assert_eq!(
+            (route.depth, route.release, route.curve),
+            (1.5, 0.46, Curve::Soft)
+        );
+        assert_eq!(decode(&serde_json::to_string(&demo).unwrap()), Some(demo));
+    }
     #[test]
     fn every_scene_link_opens_a_unique_mix_and_preserves_all_edits() {
         let mut show = Look::default();

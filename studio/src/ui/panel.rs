@@ -47,7 +47,7 @@ fn sliders(ui: &mut Ui, s: &mut Studio, keys: &[Target]) {
             .flatten()
             .any(|r| r.enabled && r.target == key && r.petal_id().is_none());
         let suffix = match key {
-            CameraSpeed | Speed | BackgroundSpeed | Zoom => "x",
+            CameraSpeed | Speed | BackgroundSpeed | Zoom | SkyScale => "x",
             _ => "%",
         };
         let title = if key == CameraSpeed && s.look.camera == 4 {
@@ -187,7 +187,13 @@ impl Studio {
         let mut inner = ui.new_child(UiBuilder::new().max_rect(body));
         inner.set_clip_rect(body.expand2(vec2(4., 0.)).intersect(bounds));
         ScrollArea::vertical()
-            .id_salt((self.tab, self.editing_layer, self.look.scene))
+            .id_salt((
+                self.tab,
+                self.editing_layer,
+                self.look.scene,
+                self.style_page,
+                self.sky_edit,
+            ))
             .auto_shrink([false, false])
             .show(&mut inner, |ui| {
                 ui.set_width(len);
@@ -202,38 +208,25 @@ impl Studio {
         let bottom = bounds.bottom() - 49.;
         ui.painter()
             .hline(x..=x + len, bottom - 11., Stroke::new(1_f32, LINE));
-        let saved = self.favorite == Some(self.look);
         if button(
             ui,
             rect(x, bottom, len * 0.58, 37.),
-            "Save on this device",
+            "Browse presets on this device",
             "Save",
-            if saved { "Saved" } else { "Save look" },
-            saved,
+            "My Presets",
+            self.presets.is_open(),
         ) {
-            if look::save(&self.look).is_some() {
-                self.favorite = Some(self.look);
-                self.notify("Look saved on this device");
-            } else {
-                self.notify("Local storage unavailable");
-            }
+            self.presets.browse();
         }
         if button(
             ui,
             rect(x + len * 0.58 + 8., bottom, len * 0.42 - 8., 37.),
-            "Restore saved look",
+            "Save a new preset on this device",
             "",
-            "Restore",
+            "+ Save",
             false,
         ) {
-            if let Some(l) = self.favorite {
-                self.look = l;
-                self.editing_layer = None;
-                self.engine.solo = None;
-                self.engine.clear_audio();
-            } else {
-                self.notify("Save a look first");
-            }
+            self.presets.new_preset(&self.look);
         }
     }
 
@@ -243,7 +236,7 @@ impl Studio {
             ui,
             head.left_center(),
             Align2::LEFT_CENTER,
-            "VISUALIZER",
+            "SCENE",
             11.5,
             ICE,
         );
@@ -263,7 +256,7 @@ impl Studio {
             self.engine.clear_audio();
             self.editing_route = 0;
         }
-        select(ui, "Preset", &mut self.look.scene, &SCENES);
+        select(ui, "Visualizer", &mut self.look.scene, &SCENES);
         let r = area(ui, 29.);
         let x = r.left();
         let y = r.top();
@@ -415,6 +408,52 @@ impl Studio {
     }
 
     fn style_controls(&mut self, ui: &mut Ui) {
+        let bar = area(ui, 31.);
+        let mut left = bar.left();
+        for (id, name, share) in [
+            (0, "Screen", 0.28),
+            (1, "Accents", 0.31),
+            (2, "Background", 0.41),
+        ] {
+            let tab = rect(left, bar.top(), bar.width() * share, 29.);
+            let response = press(ui, tab, name);
+            if response.clicked() {
+                self.style_page = id;
+                self.sky_edit = None;
+            }
+            let current = self.style_page == id;
+            label(
+                ui,
+                tab.center(),
+                Align2::CENTER_CENTER,
+                name,
+                13.,
+                if current {
+                    ICE
+                } else if response.hovered() {
+                    HI
+                } else {
+                    DIM
+                },
+            );
+            ui.painter().hline(
+                tab.x_range(),
+                tab.bottom(),
+                Stroke::new(
+                    if current { 2_f32 } else { 1_f32 },
+                    if current { ICE } else { LINE },
+                ),
+            );
+            left = tab.right();
+        }
+        if self.style_page == 2 {
+            self.background_controls(ui);
+            return;
+        }
+        if self.style_page == 1 {
+            self.accents(ui);
+            return;
+        }
         section(ui, "SCREEN STYLE");
         select(ui, "Effect", &mut self.look.style, &STYLES);
         sliders(ui, self, &[Amount, Brightness, Glow, Hue]);
@@ -423,12 +462,82 @@ impl Studio {
         if self.look.camera != 0 {
             sliders(ui, self, &[CameraSpeed, Travel, Recoil]);
         }
-        section(ui, "BACKGROUND");
-        select(ui, "Layer", &mut self.look.background, &BACKGROUNDS);
-        if self.look.background != 0 {
-            sliders(ui, self, &[BackgroundLight, BackgroundSpeed]);
+        section(ui, "SCENE CHANGES");
+        select(
+            ui,
+            "Transition",
+            &mut self.look.transition,
+            &look::TRANSITIONS,
+        );
+        ui.label(
+            RichText::new("Try the arrow keys to switch visualizers.")
+                .size(12.)
+                .color(DIM),
+        );
+    }
+
+    fn accents(&mut self, ui: &mut Ui) {
+        section(ui, "GLITCH");
+        select(ui, "Type", &mut self.look.glitch_type, &look::GLITCHES);
+        sliders(ui, self, &[Glitch]);
+        let r = area(ui, 29.);
+        let split = r.width() * 0.42;
+        if button(
+            ui,
+            rect(r.left(), r.top(), split, 29.),
+            "Preview a glitch",
+            "Play",
+            "Preview",
+            false,
+        ) {
+            self.engine.effects.preview_glitch = 1.;
         }
-        section(ui, "ACCENTS");
+        let existing = self.look.routes.iter().position(|s| {
+            s.is_some_and(|r| r.target == Glitch && r.source == crate::analysis::BASS_IMPACT)
+        });
+        if button(
+            ui,
+            rect(r.left() + split + 6., r.top(), r.width() - split - 6., 29.),
+            "Route strong bass hits to Glitch amount",
+            "",
+            if existing.is_some() {
+                "Edit Bass Impact"
+            } else {
+                "+ Bass Impact"
+            },
+            existing.is_some(),
+        ) {
+            if let Some(i) = existing {
+                self.editing_route = i;
+                self.tab = 2;
+            } else if let Some(i) = self.look.routes.iter().position(Option::is_none) {
+                self.look.routes[i] = Some(look::bass_glitch());
+                self.editing_route = i;
+                self.notify("Bass Impact now triggers the glitch");
+            } else {
+                self.notify("All 12 routes are in use");
+            }
+        }
+        section(ui, "MOTION");
+        sliders(ui, self, &[Feedback, Shockwave]);
+        let wave = area(ui, 26.);
+        if button(
+            ui,
+            wave,
+            "Send one shockwave across the image",
+            "Play",
+            "Preview shockwave",
+            false,
+        ) {
+            self.engine.effects.preview_wave = true;
+        }
+        sliders(ui, self, &[TimeWarp]);
+        ui.label(
+            RichText::new("0% live   ·   100% freeze   ·   200% rewind")
+                .size(12.)
+                .color(DIM),
+        );
+        section(ui, "LIGHT & PARTICLES");
         sliders(ui, self, &[Defocus, Flash, Burst]);
     }
 
@@ -646,9 +755,13 @@ impl Studio {
                 WaveHeight if self.look.scene != 6 => {
                     "Select Volumetric Waveform to see this route."
                 }
-                BackgroundLight | BackgroundSpeed if self.look.background == 0 => {
+                BackgroundLight | BackgroundSpeed | SkyBase | SkyDust | SkyDetail | SkyScale | Density | Parallax | Rotation | Gravity if self.look.background == 0 => {
                     "Select a background in Style to see this route."
                 }
+                SkyBase | SkyDetail | SkyDust => "Adjusts the first, second or third layer of the current background.",
+                Shockwave => "Use Pulse for an expanding ripple on each strong hit.",
+                TimeWarp => "100% freezes the scene. 200% rewinds up to two seconds. Audio keeps playing.",
+                Glitch => "Choose a glitch in Style → Accents. Try Bass Impact with a short Pulse.",
                 _ if r.target.event() => "Fires once as the signal crosses the threshold.",
                 _ if r.curve == Curve::Gate => "Holds above the threshold, then fades.",
                 _ if r.curve == Curve::Pulse => "Each threshold crossing sends a single pulse.",

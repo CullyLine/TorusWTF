@@ -44,6 +44,11 @@ pub fn save(image: &ColorImage) -> Result<(), String> {
 
 #[cfg(target_arch = "wasm32")]
 pub fn save(image: &ColorImage) -> Result<(), String> {
+    download(&encode(image)?, "image/png", "torus.png")
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn download(bytes: &[u8], mime: &str, filename: &str) -> Result<(), String> {
     use wasm_bindgen::{closure::Closure, JsCast};
     use web_sys::{Blob, BlobPropertyBag, HtmlAnchorElement, Url};
 
@@ -55,17 +60,16 @@ pub fn save(image: &ColorImage) -> Result<(), String> {
         .map_err(|_| "Could not create download link.")?
         .dyn_into::<HtmlAnchorElement>()
         .map_err(|_| "Download link unavailable.")?;
-    let bytes = encode(image)?;
     let parts = js_sys::Array::new();
-    parts.push(&js_sys::Uint8Array::from(bytes.as_slice()));
+    parts.push(&js_sys::Uint8Array::from(bytes));
     let options = BlobPropertyBag::new();
-    options.set_type("image/png");
+    options.set_type(mime);
     let blob = Blob::new_with_u8_array_sequence_and_options(&parts, &options)
-        .map_err(|_| "Could not prepare PNG download.")?;
+        .map_err(|_| "Could not prepare download.")?;
     let url =
         Url::create_object_url_with_blob(&blob).map_err(|_| "Could not create download URL.")?;
     link.set_href(&url);
-    link.set_download("torus.png");
+    link.set_download(filename);
     link.set_hidden(true);
     if body.append_child(&link).is_err() {
         let _ = Url::revoke_object_url(&url);

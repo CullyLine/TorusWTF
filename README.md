@@ -9,9 +9,11 @@ Torus Studio turns music into animated visuals in real time. Play a file, listen
 1. Open [Cosmic Mandala](https://torus.wtf/#cosmic-mandala) and press **Space** to play the demo. Press **D** to fly through the petals.
 2. Press **L**. Click the triangle beside **Energy rings** to preview a kick. Select the layer name to change its signal, timing or strength.
 3. Switch to **Lava Choir** at the top of Layers while the music keeps playing. Press **B** to split the four soft bodies.
-4. Press **H** to hide the controls or **S** to save a PNG. **Save look** keeps one setup on this device.
+4. Select **+ Save**, name your preset and press **Enter**. Find it later under **My Presets**. Press **H** to hide the controls or **S** to save a PNG.
 
-Each of the ten scenes has eight layers. One can follow the bass continuously while a second appears during a vocal phrase and a third bursts on each snare. The 23 live signals estimate patterns in the mixed audio. Up to twelve modulation routes can control layers, the camera, the background and screen effects.
+Each of the ten visualizers has eight layers. Each of the twelve backgrounds adds three more. Let the petals follow the bass while Harmony reveals a pattern behind them. Studio estimates 24 live signals from the music. Up to twelve modulation routes can control layers, the camera, the background and screen effects.
+
+For a starting point, open **My Presets → Try Geometry Heaven II**. Watch Octagram Bloom unfold on strong attacks and the colors briefly split on an unusually heavy bass hit. Select **+ Save** to keep your own version.
 
 The [user guide](studio/README.md) includes direct links to every scene, keyboard shortcuts and example routes. The web app needs WebGPU and graphics acceleration. For help, select the Torus logo or visit [Studio help](https://torus.wtf/about/).
 
@@ -71,7 +73,7 @@ Vercel builds the static website from `studio/` using [vercel.json](studio/verce
 | `main` | [torus.wtf](https://torus.wtf/) |
 | `codex/torus-studio` | [beta.torus.wtf](https://beta.torus.wtf/) |
 
-Saved looks belong to the current site and browser profile. The beta, the live site and the desktop application have separate storage. See [privacy and data requests](https://torus.wtf/privacy/) for help with an earlier account.
+The beta, live site and desktop app keep separate local preset libraries. Export a preset as JSON to back it up or move it between compatible Studio builds. See [privacy and data requests](https://torus.wtf/privacy/) for help with an earlier account.
 
 ## License and credits
 

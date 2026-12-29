@@ -92,7 +92,7 @@ impl Envelope {
 
         // Compare with the same 0..1 signal shown in the UI. A quieter
         // rearming threshold prevents chatter near the crossing.
-        let gain = if matches!(layer.source, 3..=6 | 9 | 13 | 19) {
+        let gain = if matches!(layer.source, 3..=6 | 9 | 13 | 19 | analysis::BASS_IMPACT) {
             k.punch * 1.32
         } else {
             k.intensity * 1.12
@@ -154,19 +154,27 @@ impl Envelope {
     }
 }
 
-#[derive(Default)]
-pub struct Mixer {
-    envelopes: [Envelope; COUNT],
-    clocks: [f32; COUNT],
+pub struct Mixer<const N: usize = COUNT> {
+    envelopes: [Envelope; N],
+    clocks: [f32; N],
 }
 
-impl Mixer {
+impl<const N: usize> Default for Mixer<N> {
+    fn default() -> Self {
+        Self {
+            envelopes: std::array::from_fn(|_| Envelope::default()),
+            clocks: [0.; N],
+        }
+    }
+}
+
+impl<const N: usize> Mixer<N> {
     pub fn reset_layer(&mut self, id: usize) {
         self.envelopes[id] = Envelope::default();
     }
 
     pub fn clear_audio(&mut self) {
-        self.envelopes = Default::default();
+        self.envelopes = std::array::from_fn(|_| Envelope::default());
     }
 
     /// Shader channels are presence, activity, burst progress and local
@@ -174,12 +182,12 @@ impl Mixer {
     pub fn step(
         &mut self,
         dt: f32,
-        settings: &[Layer; COUNT],
+        settings: &[Layer; N],
         signals: &[f32; analysis::COUNT],
         knobs: Knobs,
         solo: Option<usize>,
         preview: Option<usize>,
-    ) -> [[f32; 4]; COUNT] {
+    ) -> [[f32; 4]; N] {
         std::array::from_fn(|i| {
             let layer = settings[i];
             let [presence, activity, progress] = self.envelopes[i].follow(

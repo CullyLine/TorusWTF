@@ -26,6 +26,16 @@ struct Globals {
     liquid: vec4f,
     // Presence, driven activity, burst progress, local motion clock.
     layers: array<vec4f,8>,
+    // Glitch strength, kind, wall clock, seconds per frame.
+    distortion: vec4f,
+    // Feedback, latched wave strength, radial phase, history requested.
+    trace: vec4f,
+    // Scene transition kind, progress, history valid, time warp.
+    transition: vec4f,
+    sky: vec4f,
+    sky_mix: vec4f,
+    sky_drive: vec4f,
+    sky_time: vec4f,
 };
 @group(0) @binding(0) var<uniform> g: Globals;
 

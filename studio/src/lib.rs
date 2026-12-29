@@ -26,12 +26,14 @@ pub struct Studio {
     state: Status,
     analyser: analysis::Analysis,
     look: Look,
-    favorite: Option<Look>,
+    presets: ui::presets::Presets,
     volume: f32,
     unmuted_volume: f32,
     clock: f32,
     engine: engine::Engine,
     tab: usize,
+    style_page: usize,
+    sky_edit: Option<usize>,
     editing_route: usize,
     editing_layer: Option<(usize, usize)>,
     focus: bool,
@@ -49,8 +51,8 @@ impl Studio {
                 .as_ref()
                 .expect("GPU renderer is required"),
         );
-        let favorite = look::load();
-        let look = favorite.unwrap_or_default();
+        let presets = ui::presets::Presets::load();
+        let look = presets.current().unwrap_or_default();
         // Open a shareable performance without modifying a saved look.
         #[cfg(target_arch = "wasm32")]
         let look = Look::from_hash(&cc.integration_info.web_info.location.hash).unwrap_or(look);
@@ -59,12 +61,14 @@ impl Studio {
             state: Status::default(),
             analyser: analysis::Analysis::new(),
             look,
-            favorite,
+            presets,
             volume: 0.65,
             unmuted_volume: 0.65,
             clock: 0.,
             engine: Default::default(),
             tab: 0,
+            style_page: 0,
+            sky_edit: None,
             editing_route: 0,
             editing_layer: None,
             focus: false,
@@ -127,7 +131,7 @@ impl eframe::App for Studio {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.1);
         self.clock += dt;
-        if !ctx.wants_keyboard_input() {
+        if !self.presets.is_open() && self.capture.is_none() && !ctx.wants_keyboard_input() {
             if ctx.input(|i| i.key_pressed(Key::Space)) {
                 self.play();
             }
@@ -167,6 +171,10 @@ impl eframe::App for Studio {
                 self.look.scene = (self.look.scene + look::SCENES.len() - 1) % look::SCENES.len();
             }
         }
+        if self.presets.needs_capture() && self.capture.is_none() {
+            // Request only when this frame will be rendered without any controls.
+            self.capture(ctx);
+        }
         if let Some(t) = self.capture {
             if let Some(img) = ctx.input(|i| {
                 i.events.iter().find_map(|e| match e {
@@ -175,12 +183,18 @@ impl eframe::App for Studio {
                 })
             }) {
                 self.capture = None;
-                if let Err(msg) = snapshot::save(&img) {
+                if self.presets.needs_capture() {
+                    self.finish_save(Some(&img));
+                } else if let Err(msg) = snapshot::save(&img) {
                     self.notify(msg);
                 }
             } else if self.clock - t > 5. {
                 self.capture = None;
-                self.notify("Snapshot unavailable on this device");
+                if self.presets.needs_capture() {
+                    self.finish_save(None);
+                } else {
+                    self.notify("Snapshot unavailable on this device");
+                }
             }
         }
         let mut samples = [0.; analysis::N];

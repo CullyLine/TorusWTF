@@ -4,7 +4,9 @@ use rustfft::{num_complex::Complex32, Fft, FftPlanner};
 use std::{f32::consts::TAU, sync::Arc};
 
 pub const N: usize = 2048;
-pub const COUNT: usize = 23;
+// Keep numeric indices stable for saved routes and layers.
+pub const BASS_IMPACT: usize = 23;
+pub const COUNT: usize = BASS_IMPACT + 1;
 pub const SIGNALS: [&str; COUNT] = [
     "Bass",
     "Mids",
@@ -29,6 +31,7 @@ pub const SIGNALS: [&str; COUNT] = [
     "Convergence",
     "Silence",
     "Harmony",
+    "Bass Impact",
 ];
 
 pub const HINTS: [&str; COUNT] = [
@@ -55,6 +58,7 @@ pub const HINTS: [&str; COUNT] = [
     "Rises when bass, mids and highs move together.",
     "Rises after about a third of a second of near silence.",
     "Estimates when two or more distinct pitches sound together.",
+    "Pulses when a sudden low-end hit stands out above the recent groove.",
 ];
 
 fn unit(x: f32) -> f32 {
@@ -135,6 +139,40 @@ impl Follower {
         let relative = (amp / self.peak.max(floor)).sqrt();
         let level = gate * (0.52 * relative + 0.46 * unit((contrast - 0.66) / 1.25));
         (level, hit)
+    }
+}
+
+#[derive(Default)]
+struct BassImpact {
+    body: f32,
+    recent: f32,
+    reference: f32,
+    cooldown: f32,
+}
+
+impl BassImpact {
+    fn update(&mut self, bass: f32, rms: f32, dt: f32) -> f32 {
+        // A kick can reach full strength several frames after its first onset.
+        // Keep the pre-hit peak for 70 ms so the leading edge cannot mask it.
+        self.cooldown -= dt;
+        if self.cooldown <= 0.0 && bass > (self.body * 1.45).max(self.recent).max(0.002) {
+            self.reference = self.recent;
+            self.cooldown = 0.22;
+        }
+        let accent = if self.cooldown > 0.15 {
+            let rise = unit((bass / self.body.max(0.001) - 1.2) * 1.4);
+            let contrast = unit((bass / self.reference.max(0.002) - 1.32) * 2.7);
+            let weight = unit((bass / rms.max(0.001) - 0.33) * 3.6);
+            let audible = unit((bass - 0.002) / 0.006);
+            rise * contrast * weight * audible
+        } else {
+            0.0
+        };
+        // Decaying peak suppresses repeated kicks of equal strength. Include
+        // some of the full mix so a bass-light passage can't amplify leakage.
+        pulse(&mut self.recent, bass.max(0.36 * rms), dt, 3.2);
+        follow(&mut self.body, bass, dt, 0.085, 0.13);
+        accent
     }
 }
 
@@ -295,6 +333,7 @@ impl Harmony {
 struct History {
     output: [f32; COUNT],
     bands: [Follower; 3],
+    bass_impact: BassImpact,
     rhythm: Rhythm,
     correlation: Correlation,
     harmony: Harmony,
@@ -370,6 +409,7 @@ impl Analysis {
         let mut bars = [0.0; 36];
         let mut shape = [0.0_f32; 12];
         let mut bright = 0.0;
+        let mut low_power = 0.0;
         let spacing = sample_rate / N as f32;
         let scale = (2.0_f32 / 0.375).sqrt() / N as f32;
         for i in 1..N / 2 {
@@ -386,6 +426,10 @@ impl Analysis {
                 band.add(magnitude, previous, weight);
             }
             let power = magnitude * magnitude;
+            // Narrower than the general Bass band to isolate kick and sub.
+            if hz < 180.0 {
+                low_power += power * unit((180.0 - hz) / 65.0);
+            }
             let bar = (((hz / 40.0).log2() * 4.0) as usize).min(35);
             bars[bar] += power;
             bright += power * bar as f32;
@@ -415,6 +459,11 @@ impl Analysis {
         pulse(&mut v[4], snare, dt, 0.135);
         pulse(&mut v[5], hat, dt, 0.067);
         pulse(&mut v[6], impact, dt, 0.15);
+        let low_hit = h.bass_impact.update(low_power.sqrt(), rms, dt);
+        // Learn the opening level again after a seek or input switch.
+        if h.age > 0.15 {
+            pulse(&mut v[BASS_IMPACT], low_hit, dt, 0.09);
+        }
         let drums = v[3].max(v[4]).max(v[5]);
         follow(&mut v[13], drums, dt, 0.035, 0.27);
         let bassline = level[0] * (1.0 - bands[0].spread()) * (1.0 - v[3]);
@@ -665,8 +714,52 @@ mod tests {
                     "{fps} {gain} {peak:?}"
                 );
                 assert_eq!(peak[9], 0.0);
+                assert_eq!(peak[BASS_IMPACT], 0.0);
             }
         }
+    }
+
+    #[test]
+    fn bass_impact_picks_out_the_accent_across_levels_and_frame_rates() {
+        for fps in [30, 60, 120] {
+            for gain in [0.1, 1.0] {
+                let mut a = Analysis::new();
+                let kick = tone(70., 48000.);
+                let mut peak = 0.0_f32;
+                let mut pulses = 0;
+                for n in 0..fps * 5 {
+                    let beat = n / (fps / 2);
+                    let phase = (n % (fps / 2)) as f32 / fps as f32;
+                    // The accent starts like an ordinary kick and rises over
+                    // 35 ms. Its first window alone cannot distinguish it.
+                    let accent = if beat == 5 { unit(phase / 0.035) } else { 0. };
+                    let amp = gain * (1.0 + accent * 1.2) * (-phase / 0.15).exp();
+                    let x = kick.map(|x| x * amp);
+                    let before = a.history.output[BASS_IMPACT];
+                    let v = a.process(&x, 48000., 1. / fps as f32)[BASS_IMPACT];
+                    if v >= 0.85 && before < 0.85 {
+                        assert_eq!(beat, 5);
+                        pulses += 1;
+                    }
+                    peak = peak.max(v);
+                }
+                assert_eq!(pulses, 1, "{fps} fps, gain {gain}, peak {peak}");
+            }
+        }
+    }
+
+    #[test]
+    fn bass_impact_ignores_quiet_bass_and_loud_treble_and_resets_on_seek() {
+        let mut a = Analysis::new();
+        let bass = tone(80., 48000.);
+        for block in [[0.; N], bass.map(|x| x * 0.005), tone(6400., 48000.)] {
+            for _ in 0..30 {
+                assert_eq!(a.process(&block, 48000., 0.02)[BASS_IMPACT], 0.);
+            }
+        }
+        assert!(a.process(&bass, 48000., 0.02)[BASS_IMPACT] > 0.9);
+        a.reset();
+        assert_eq!(a.process(&bass, 48000., 0.02)[BASS_IMPACT], 0.);
     }
 
     #[test]
@@ -707,6 +800,7 @@ mod tests {
                 let v = a.process(&x, rate, 1.0 / 60.0);
                 if frame > 60 {
                     assert!(v[3] < 0.03 && v[6] < 0.04, "{rate} {frame} {v:?}");
+                    assert!(v[BASS_IMPACT] < 0.01, "{rate} {frame} {v:?}");
                 }
             }
         }
@@ -911,6 +1005,8 @@ mod tests {
                 );
             }
             assert!(onsets[3] > 8 && onsets[6] > 20);
+            assert!((1..onsets[3] / 2).contains(&onsets[BASS_IMPACT]));
+            assert!(peaks[BASS_IMPACT] > 0.56);
             assert!(peaks[3] > 0.75 && means[3] < 0.45);
             assert!(peaks[22] > 0.12, "harmony peak {}", peaks[22]);
         }

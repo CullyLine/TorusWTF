@@ -34,6 +34,8 @@ cargo clippy --locked --profile web --target wasm32-unknown-unknown --lib --no-d
 
 Add a regression test for changed logic. For shader changes, check the scene with the demo and in silence. On a machine with a GPU adapter, `cargo test --release --locked --lib layer_pixels -- --ignored` renders each layer of the eight single-pass scenes in isolation and checks that muting everything clears the foreground.
 
+For preset changes, use a test browser profile. Save two different mixes, load one during playback, then reload the page. Export and import a preset and compare the scene, background layers and routes. Keep earlier Studio saves readable when adding controls or live signals.
+
 ## Share a change
 
 Work on a branch and describe the change in a pull request. Include how you tested it, which builds you tried, and how to reproduce any visible difference. Update the guide if controls or behavior change.

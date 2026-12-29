@@ -1,7 +1,13 @@
 //! Exercise the shared single-pass shader on a real adapter, including the
 //! silent preview path. Normal unit tests remain runnable on headless CI.
 use super::{make_pipeline, wgpu::*, Frame, FORMAT, SCENE};
-use crate::{analysis, catalog::PRESETS, engine::Engine, layers, look::Look};
+use crate::{
+    analysis,
+    catalog::PRESETS,
+    engine::Engine,
+    layers,
+    look::{Look, BACKGROUNDS, ECHOES, SKY_NAMES},
+};
 use util::DeviceExt;
 
 const W: u32 = 256;
@@ -147,26 +153,98 @@ fn layer_pixels() {
             preset.hash
         );
     }
-    // Optional contact sheet. Each row ends with all eight previews combined.
+    let skies = background_pixels(render);
     if std::env::var_os("TORUS_LAYER_SHEET").is_some() {
-        let file = std::fs::File::create("target/layer-sheet.png").unwrap();
-        let mut encoder = png::Encoder::new(file, W * rows[0].len() as u32, H * rows.len() as u32);
-        encoder.set_color(png::ColorType::Rgba);
-        let mut data = Vec::new();
-        for row in rows {
-            for line in 0..H as usize {
-                for tile in &row {
-                    data.extend_from_slice(
-                        &tile[line * W as usize * 4..(line + 1) * W as usize * 4],
-                    );
-                }
-            }
-        }
-        encoder
-            .write_header()
-            .unwrap()
-            .write_image_data(&data)
-            .unwrap();
+        std::fs::create_dir_all("target").unwrap();
+        sheet("target/layer-sheet.png", rows);
+        sheet("target/background-sheet.png", skies);
     }
     assert!(failures.is_empty(), "dim or missing previews: {failures:?}");
+}
+
+// Compare pairs on the same adapter. Only require a handful of changed RGB
+// pixels so low-light details and tiny sparks survive different rounding.
+fn differs(a: &[u8], b: &[u8]) -> bool {
+    a.as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.as_chunks::<4>().0.iter())
+        .filter(|(x, y)| (0..3).any(|i| x[i].abs_diff(y[i]) >= 2))
+        .take(8)
+        .count()
+        == 8
+}
+
+fn background_pixels(render: impl Fn(&Frame) -> Vec<u8>) -> Vec<Vec<Vec<u8>>> {
+    // Frozen Helix camera, no foreground. Vary only the background uniforms.
+    let mut ensemble = Frame {
+        screen: [W as f32, H as f32, 8., 4.],
+        tuning: [1., 0., 0., 0.],
+        eye: [0.31, -0.18, 0., 0.],
+        colors: [
+            [0.29, 0.96, 0.89, 1.],
+            [0.27, 0.52, 1., 1.],
+            [0.79, 0.47, 1., 1.],
+        ],
+        lens: [1., 0.72, 0., 0.],
+        layers: [[0.; 4]; layers::COUNT],
+        sky: [1., 1., 1., 0.08],
+        sky_mix: [1., 1., 1., 0.65],
+        sky_drive: [0.8, 0.85, 0.9, 0.52],
+        sky_time: [4.8, 5.3, 6.1, 0.],
+        ..Frame::default()
+    };
+    let blank = render(&ensemble);
+    assert!(blank.as_chunks::<4>().0.iter().all(|p| p[..3] == [0; 3]));
+    let mut rows = Vec::new();
+    for (mode, name) in BACKGROUNDS.iter().enumerate().skip(1) {
+        ensemble.lens[2] = mode as f32;
+        let full = render(&ensemble);
+        assert!(differs(&full, &blank), "{name} invisible");
+        let mut muted = ensemble;
+        muted.sky_mix[..3].fill(0.);
+        assert!(render(&muted) == blank, "{name} leaks when muted");
+
+        let mut row = Vec::new();
+        for (i, layer) in SKY_NAMES[mode].iter().enumerate() {
+            let mut solo = muted;
+            solo.sky_mix[i] = 1.;
+            let pixels = render(&solo);
+            // Near and far copies sample history only in the post pass.
+            if mode == ECHOES && i < 2 {
+                assert!(pixels == blank, "{layer} leaked into the scene pass");
+            } else {
+                assert!(differs(&pixels, &blank), "{name} / {layer} invisible");
+                let mut without = ensemble;
+                without.sky_mix[i] = 0.;
+                assert!(differs(&render(&without), &full), "{name} / {layer} mute");
+                solo.sky_drive[i] = 0.;
+                assert!(differs(&render(&solo), &pixels), "{name} / {layer} drive");
+            }
+            row.push(pixels);
+        }
+        row.push(full);
+        rows.push(row);
+    }
+    rows
+}
+
+// Each row shows individual layers followed by their combined output.
+fn sheet(path: &str, rows: Vec<Vec<Vec<u8>>>) {
+    let file = std::fs::File::create(path).unwrap();
+    let mut encoder = png::Encoder::new(file, W * rows[0].len() as u32, H * rows.len() as u32);
+    encoder.set_color(png::ColorType::Rgba);
+    let mut data = Vec::new();
+    for row in rows {
+        for line in 0..H as usize {
+            for tile in &row {
+                data.extend_from_slice(&tile[line * W as usize * 4..(line + 1) * W as usize * 4]);
+            }
+        }
+    }
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&data)
+        .unwrap();
 }

@@ -7,6 +7,8 @@ use crate::{
     render::Frame,
     softbody::Choir,
 };
+mod effects;
+mod rewind;
 
 #[derive(Default)]
 struct Envelope {
@@ -68,6 +70,8 @@ pub struct Engine {
     camera: f32,
     motion: f32,
     background: f32,
+    pub effects: effects::Effects,
+    rewind: rewind::Rewind,
     travel: [f32; 4],
     choir: Choir,
     pub liquid: crate::liquid::Liquid,
@@ -98,6 +102,8 @@ impl Engine {
     }
 
     pub fn clear_audio(&mut self) {
+        self.rewind.clear();
+        self.effects.clear();
         self.mixer.clear_audio();
         self.preview = None;
         self.liquid.clear_audio();
@@ -110,6 +116,7 @@ impl Engine {
         let mut offsets = [0.; 24];
         let mut layer_delta = [[0.; layers::COUNT]; SCENES.len()];
         let mut k = look.knobs;
+        [k.sky_base, k.sky_detail, k.sky_dust] = look.skies[look.background].map(|l| l.amount);
         for (env, slot) in self.routes.iter_mut().zip(look.routes) {
             let Some(route) = slot.filter(|r| r.enabled) else {
                 *env = Envelope::default();
@@ -354,7 +361,8 @@ impl Engine {
                 self.flight = Default::default();
             }
         }
-        frame
+        self.effects.step(look, k, &signals, dt, &mut frame);
+        self.rewind.sample(frame, dt, k.time_warp)
     }
 }
 
