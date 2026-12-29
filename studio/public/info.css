@@ -1,0 +1,17 @@
+:root { color-scheme:dark; background:#080a11; color:#ecf2ff; font:17px/1.65 system-ui,sans-serif }
+body { max-width:42rem; margin:0 auto; padding:2rem min(6vw,3rem) 4rem; background:radial-gradient(ellipse at 20% 0,#10333488,transparent 26rem) }
+nav,footer,.actions { display:flex; align-items:center; flex-wrap:wrap; gap:.65rem 1.2rem }
+nav { margin-bottom:3.3rem }
+a { color:#79f1db; text-underline-offset:.2em }
+a:hover { color:white }
+nav a { display:flex; align-items:center; gap:.65rem; color:inherit; font-weight:600; text-decoration:none }
+h1,h2 { line-height:1.13; letter-spacing:-.04em; font-weight:600 }
+h1 { font-size:clamp(2rem,6vw,3.25rem); margin:.45rem 0 1.4rem }
+h2 { margin:2.5rem 0 .5rem; font-size:1.45rem }
+small { color:#79f1db; font-weight:600; letter-spacing:.12em; text-transform:uppercase }
+p,li { color:#bdc7db }
+strong { color:#f2f7ff }
+kbd { font-size:.85em; border:1px solid #394259; border-radius:.25rem; padding:.12em .4em }
+.actions a:first-child { background:#79f1db; color:#102124; padding:.55rem 1rem; border-radius:.5rem; font-weight:600; text-decoration:none }
+footer { border-top:1px solid #283144; padding-top:1.25rem; margin-top:3.5rem; font-size:.88rem }
+footer a[aria-current] { color:inherit; text-decoration:none }

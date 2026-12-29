@@ -4,6 +4,16 @@
   "installCommand": "echo 'Dependencies managed by Cargo'",
   "buildCommand": "bash build-web.sh",
   "outputDirectory": "dist",
+  "redirects": [
+    { "source": "/license", "destination": "/", "permanent": false },
+    { "source": "/unlock", "destination": "/", "permanent": false },
+    { "source": "/settings", "destination": "/privacy/", "permanent": false },
+    { "source": "/signin", "destination": "/privacy/", "permanent": false },
+    { "source": "/u/:handle", "destination": "/privacy/", "permanent": false },
+    { "source": "/conductor", "destination": "/about/", "permanent": false },
+    { "source": "/transcriber", "destination": "/about/", "permanent": false },
+    { "source": "/projector", "destination": "/about/", "permanent": false }
+  ],
   "headers": [
     {
       "source": "/(.*)",

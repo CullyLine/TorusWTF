@@ -1,21 +1,26 @@
 ---
 name: Bug report
-about: Something is broken
+about: Report a problem in Torus Studio
 labels: [bug]
 ---
 
-**What went wrong?**
+**What happened, and what did you expect?**
 
-**What did you do just before it happened?**
+**How can we reproduce it?**
+
+Include the scene, layer, signal and any settings you changed. If you can reproduce it with **Play demo**, tell us the playback time.
 
 1.
 2.
 3.
 
-**What did you expect to happen?**
+**Where did you see it?**
 
-**Your browser and device**
+- Desktop app, torus.wtf, beta.torus.wtf or a local build
+- Device, operating system and browser version if applicable
+- Audio source such as the demo, a file, microphone, tab audio or system audio
+- GPU model if known, especially for rendering issues
 
-For example: Chrome on Windows, or Safari on an iPhone.
+**Optional screenshot or error message**
 
-**A screenshot, if you have one**
+Remove private details before sharing. You can press **S** to save a PNG of the scene without the controls.

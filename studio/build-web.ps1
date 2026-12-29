@@ -16,6 +16,7 @@ try {
     & wasm-bindgen --target web --out-dir dist --out-name torus --no-typescript $wasm
     if ($LASTEXITCODE -ne 0) { throw 'wasm-bindgen failed to package the web app.' }
     Copy-Item -LiteralPath 'index.html', 'assets/demo.mp3' -Destination dist -Force
+    Get-ChildItem -LiteralPath public | Copy-Item -Destination dist -Recurse -Force
 } finally {
     Pop-Location
 }

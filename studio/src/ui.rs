@@ -394,6 +394,20 @@ impl Studio {
         if w >= 800. {
             mono(ui, pos2(136., 34.), Align2::LEFT_CENTER, "STUDIO", 11., DIM);
         }
+        let help = press(
+            ui,
+            rect(12., 11., if w >= 800. { 181. } else { 117. }, 42.),
+            "Studio help and source code",
+        )
+        .on_hover_text("Studio help and source code ↗");
+        if help.clicked() {
+            let url = if cfg!(target_arch = "wasm32") {
+                "./about/"
+            } else {
+                "https://torus.wtf/about/"
+            };
+            ui.ctx().open_url(OpenUrl::new_tab(url));
+        }
         let last = w - 56.;
         if button(
             ui,

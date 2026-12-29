@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>About Torus Studio</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/info.css">
+</head>
+<body>
+  <nav><a href="/"><img src="/icon.svg" width="32" height="32" alt="">Torus Studio</a></nav>
+  <main>
+    <small>About Torus Studio</small>
+    <h1>Make the music visible.</h1>
+    <p>Open an audio file or press <kbd>Space</kbd> to play the demo. Pick a scene, then press <kbd>L</kbd> to see what each part listens to. Use the triangle to preview a layer, even in silence.</p>
+    <p class="actions"><a href="/">Launch Studio</a><a href="https://github.com/CullyLine/TorusWTF/blob/main/studio/README.md">Read the controls guide</a></p>
+    <h2>Try a mix</h2>
+    <p>Open <a href="/#torus-field">Torus Field</a>. A kick sends hoops across the ring. Select <strong>Pulse hoops</strong>, choose <strong>Snare</strong> and shorten Release for tighter accents. Try <a href="/#cosmic-mandala">Cosmic Mandala</a> and press <kbd>D</kbd> to fly through the petals.</p>
+    <p><kbd>H</kbd> hides the controls. <kbd>S</kbd> saves a PNG. <strong>Save look</strong> keeps one setup on this device. Opening a scene link leaves it available under <strong>Restore</strong>.</p>
+    <h2>Audio and graphics</h2>
+    <p>Studio runs locally. Use a browser with WebGPU and graphics acceleration enabled. If the canvas stays blank, reload the page, update your browser or try the desktop build. Use an MP3 or WAV if a file won’t play.</p>
+    <p>Allow microphone access for live sound. For shared audio, select a browser tab and enable audio sharing in the picker. Availability depends on your browser and device.</p>
+    <h2>Built in Rust</h2>
+    <p>The desktop app and this WebAssembly build share Rust code for sound analysis, scene controls and animation. The GPU runs WGSL shaders. A small web page and JavaScript bindings load the browser build.</p>
+    <p><a href="https://github.com/CullyLine/TorusWTF">Source code and desktop build instructions</a> · <a href="https://github.com/CullyLine/TorusWTF/blob/main/LICENSE">AGPL-3.0-or-later</a></p>
+    <p>Demo recording <strong>“Despresso Shots”</strong> by CullyLine, used with permission.</p>
+    <h2>Coming from an older version?</h2>
+    <p>Studio focuses on live visuals and PNG snapshots. Conductor, Transcriber, Projector and video export are absent from this release. See <a href="/privacy/">privacy and earlier accounts</a> for help with your data.</p>
+  </main>
+  <footer>
+    <a href="/about/" aria-current="page">About</a>
+    <a href="/privacy/">Privacy</a>
+    <a href="/terms/">Terms</a>
+    <a href="/principles/">Principles</a>
+    <a href="mailto:support@torus.wtf">Support</a>
+  </footer>
+</body>
+</html>

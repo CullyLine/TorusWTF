@@ -43,3 +43,4 @@ mkdir -p dist
 wasm-bindgen --target web --out-dir dist --out-name torus --no-typescript \
   "${CARGO_TARGET_DIR:-target}/$target/web/torus_studio.wasm"
 cp index.html assets/demo.mp3 dist/
+cp -R public/. dist/

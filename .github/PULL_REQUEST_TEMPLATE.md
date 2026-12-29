@@ -1,21 +1,15 @@
-<!-- Thanks for contributing! Please read CONTRIBUTING.md first. -->
+## What changed and why
 
-## What this PR does
+<!-- Link a related issue if there is one. -->
 
-<!-- One or two sentences. -->
+## How to try it
 
-## Why
+<!-- For a visual change, include the scene, layer, signal and a demo timestamp or Preview steps. -->
 
-<!-- Issue link if applicable. -->
+## Checks
 
-## Checklist
-
-- [ ] `pnpm format:check` passes
-- [ ] `pnpm lint` passes
-- [ ] `pnpm typecheck` passes
-- [ ] `pnpm test` passes
-- [ ] New behavior is covered by tests
-- [ ] User-facing changes update README / docs
-- [ ] I've read [`PRINCIPLES.md`](../PRINCIPLES.md) and this change fits
+<!-- List the Cargo checks and desktop or WebGPU builds you tried. Mention anything you could not test. -->
 
 ## Notes for reviewers
+
+<!-- Mention changes to controls, saved looks, documentation or GPU performance where relevant. -->

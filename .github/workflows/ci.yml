@@ -2,21 +2,41 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, codex/torus-studio]
   pull_request:
 
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: studio
+    shell: bash
+
 jobs:
-  check:
+  desktop:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: cargo +stable fmt --check
+      - run: cargo +stable clippy --release --locked --all-targets --no-deps -- -D warnings
+      - run: cargo +stable test --release --locked --lib
+      - run: cargo +stable build --release --locked --bin torus
+
+  web:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: pnpm }
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm format:check
-      - run: pnpm db:migrate
-        env: { DATABASE_URL: 'file:./data/torus.db' }
-      - run: pnpm -r typecheck
-      - run: pnpm -r lint
-      - run: pnpm -r test
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component clippy --target wasm32-unknown-unknown
+      - run: cargo +stable clippy --profile web --target wasm32-unknown-unknown --locked --lib --no-deps -- -D warnings
+      - run: bash build-web.sh
+      - name: Verify static site
+        run: |
+          for file in index.html torus.js torus_bg.wasm demo.mp3 icon.svg info.css {about,principles,privacy,terms}/index.html; do
+            test -s "dist/$file"
+          done

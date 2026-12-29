@@ -16,3 +16,5 @@
 *.webp  binary
 *.ico   binary
 *.svg   text
+*.mp3   binary
+*.wasm  binary

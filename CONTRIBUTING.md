@@ -1,54 +1,41 @@
-# Helping with torus
+# Contributing to Torus Studio
 
-Thank you for wanting to help. You do not need to write code to be useful.
+[Open an issue](https://github.com/CullyLine/TorusWTF/issues/new/choose) to report a problem or suggest an idea. For a visual issue, a scene name, a layer and a timestamp in the bundled demo make the problem much easier to reproduce. Report security issues privately using [SECURITY.md](SECURITY.md).
 
-## Report a problem or suggest an idea
+## Get started
 
-The quickest way is the Feedback button at the top of [torus.wtf](https://torus.wtf). You can also [open an issue](https://github.com/CullyLine/TorusWTF/issues/new/choose) on GitHub.
+The desktop and browser apps share a Rust crate in `studio/`. Install stable Rust with rustup. For a Windows desktop build, use the MSVC toolchain with the C++ build tools and Windows SDK.
 
-A good report says:
+```sh
+cd studio
+rustup component add rustfmt clippy
+cargo run --release --locked --bin torus
+```
 
-- what you did
-- what happened
-- what you expected to happen
-- which browser and device you used
+Choose **Play demo**. Press **L** to open Layers, then select a layer name to change its signal. The [user guide](studio/README.md) covers the controls. The [architecture guide](docs/architecture.md) maps them to the Rust and WGSL source.
 
-## Change the code
+## Run the browser version
 
-1. Get torus running on your computer. The [README](./README.md#for-developers) has the four commands.
-2. Make your change on a new branch.
-3. Run the checks:
+Run the remaining commands from `studio/`. Add the WebAssembly target with `rustup target add wasm32-unknown-unknown`.
 
-   ```bash
-   pnpm format
-   pnpm typecheck
-   pnpm lint
-   pnpm test
-   ```
+- On Linux, run `bash build-web.sh`. The script installs the matching wasm-bindgen CLI locally when needed.
+- On Windows, install the CLI with `cargo install wasm-bindgen-cli --version 0.2.114 --locked`, then run `./build-web.ps1` in PowerShell.
 
-4. Open a pull request and say what you changed and why. For a visual change, say how to see it: the page, the visualizer, and what kind of music to play.
+Serve `dist/` over localhost. If you have Python 3, run `python -m http.server 8000 --bind 127.0.0.1 --directory dist` and open [the local app](http://127.0.0.1:8000/) in a WebGPU-capable browser. Rebuild and reload after making changes.
 
-[apps/visualizer/README.md](./apps/visualizer/README.md) explains how the code is organized. A new visualizer is a good first change.
+## Check your work
 
-## What gets accepted
+```sh
+cargo fmt --check
+cargo clippy --release --locked --all-targets --no-deps -- -D warnings
+cargo test --release --locked --lib
+cargo clippy --locked --profile web --target wasm32-unknown-unknown --lib --no-deps -- -D warnings
+```
 
-Read [PRINCIPLES.md](./PRINCIPLES.md) first. A change that breaks one of those promises will not be merged. That rules out ads, trackers, and putting any feature behind a payment or an account.
+Add a regression test for changed logic. For shader changes, check the scene with the demo and in silence. On a machine with a GPU adapter, `cargo test --release --locked --lib layer_pixels -- --ignored` renders each layer of the eight single-pass scenes in isolation and checks that muting everything clears the foreground.
 
-Please open an issue to talk it over before you start on any of these:
+## Share a change
 
-- a change to `PRINCIPLES.md`
-- a change to the database tables
-- a change to sign-in
-- a new library the app depends on
+Work on a branch and describe the change in a pull request. Include how you tested it, which builds you tried, and how to reproduce any visible difference. Update the guide if controls or behavior change.
 
-## Code rules
-
-- Write TypeScript. Avoid `any`, and leave a comment explaining why when you cannot.
-- Add a test for new logic. Tests use Vitest.
-- Write comments that explain why the code is the way it is, not what the next line does.
-- A visualizer must still run on slow devices and respect the "reduce motion" setting.
-- Start commit messages with `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, or `chore:`.
-
-## The fine print
-
-Your contribution is licensed under [AGPL-3.0-or-later](./LICENSE), like the rest of torus. Everyone taking part follows the [code of conduct](./CODE_OF_CONDUCT.md).
+Keep the [project principles](PRINCIPLES.md) in mind. Please discuss changes to those principles or new dependencies in an issue first. Contributions use the project's [AGPL-3.0-or-later license](LICENSE). Everyone participating follows the [code of conduct](CODE_OF_CONDUCT.md).

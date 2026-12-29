@@ -4,7 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#070913">
-  <title>Torus Studio · Audio visualizer</title>
+  <meta name="description" content="Make live music visuals in your browser. Mix eight reactive layers in each of ten scenes, shape the camera and save a still. Audio stays on your device.">
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="help" href="./about/">
+  <title>Torus Studio · Live music visualizer</title>
   <style>
     html,body,canvas { margin:0; width:100%; height:100%; overflow:hidden; background:#070913; color:#e5e9f9 }
     canvas { display:block; touch-action:none; outline:none }
@@ -15,8 +18,13 @@
   </style>
 </head>
 <body>
-  <canvas id="stage" tabindex="0" aria-label="Torus audio visualizer. Space plays the demo or pauses audio. Left and right arrows switch scenes. H hides the controls."></canvas>
-  <div id="status" role="status"><strong>torus</strong><p>Preparing the visualizer…</p></div>
+  <canvas id="stage" tabindex="0" aria-label="Torus audio visualizer. Space plays or pauses. Arrow keys change scenes. L opens Layers. H hides controls."></canvas>
+  <div id="status" role="status">
+    <strong>torus</strong>
+    <p>Preparing the visualizer…</p>
+    <noscript>Enable JavaScript to load the WebAssembly app.</noscript>
+    <a href="./about/">Studio help and source code</a>
+  </div>
   <script type="module">
     const status = document.querySelector('#status')
     try {
@@ -27,11 +35,9 @@
       status.remove()
     } catch (err) {
       console.error(err)
-      status.querySelector('p').textContent = 'Couldn’t start the GPU renderer. Try a WebGPU-capable browser with graphics acceleration enabled.'
-      const link = document.createElement('a')
-      link.href = 'https://torus.wtf/'
-      link.textContent = 'Open the original Torus visualizer'
-      status.appendChild(link)
+      status.querySelector('p').textContent = navigator.gpu
+        ? 'Studio couldn’t start. Reload the page or check that graphics acceleration is enabled.'
+        : 'Studio needs WebGPU. Try a browser with graphics acceleration enabled or run the desktop app.'
     }
   </script>
 </body>
