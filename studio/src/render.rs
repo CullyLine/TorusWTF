@@ -4,6 +4,9 @@ mod echo;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod layer_tests;
 mod mandala;
+mod paint;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod paint_tests;
 const BLIT: &str = concat!(
     include_str!("globals.wgsl"),
     "\n",
@@ -37,13 +40,15 @@ const CHOIR: &str = concat!(
 const POST: &str = concat!(
     include_str!("globals.wgsl"),
     "\n",
-    include_str!("post.wgsl")
+    include_str!("post.wgsl"),
+    "\n",
+    include_str!("paint.wgsl")
 );
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 #[cfg(test)]
 #[test]
 fn validates_shaders_and_uniform_layout() {
-    for source in [SCENE, CHOIR, POST, BLIT, mandala::SOURCE] {
+    for source in [SCENE, CHOIR, POST, BLIT, mandala::SOURCE, paint::SOURCE] {
         let shader = naga::front::wgsl::parse_str(source)
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
         let layout = shader
@@ -98,6 +103,7 @@ pub struct Frame {
     pub sky_mix: [f32; 4],
     pub sky_drive: [f32; 4],
     pub sky_time: [f32; 4],
+    pub paint: [f32; 4],
 }
 
 struct Surface {
@@ -107,6 +113,7 @@ struct Surface {
     bindings: wgpu::BindGroup,
     history: Option<History>,
     echo: echo::Echo,
+    paint: Option<paint::Paint>,
 }
 // Previous and next are separate textures: no sampling the render attachment.
 // Only allocate them for a look that uses time-based compositing.
@@ -123,6 +130,7 @@ struct Resources {
     composite: wgpu::RenderPipeline,
     present: wgpu::RenderPipeline,
     downsample: wgpu::RenderPipeline,
+    spill: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
     surface: Option<Surface>,
     scene: ScenePass,
@@ -213,6 +221,7 @@ fn inputs(
     gpu: &Resources,
     stage: &wgpu::TextureView,
     atlas: &wgpu::TextureView,
+    wet: &wgpu::TextureView,
     previous: Option<&wgpu::TextureView>,
 ) -> wgpu::BindGroup {
     let pipeline = if previous.is_some() {
@@ -244,6 +253,10 @@ fn inputs(
                 binding: 3,
                 resource: wgpu::BindingResource::TextureView(previous.unwrap_or(stage)),
             },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::TextureView(wet),
+            },
         ],
     })
 }
@@ -254,12 +267,13 @@ impl History {
         gpu: &Resources,
         stage: &wgpu::TextureView,
         atlas: &wgpu::TextureView,
+        wet: &wgpu::TextureView,
         size: [u32; 2],
     ) -> Self {
         let views = std::array::from_fn(|_| target(device, size));
         let inputs = views
             .each_ref()
-            .map(|view| inputs(device, gpu, stage, atlas, Some(view)));
+            .map(|view| inputs(device, gpu, stage, atlas, wet, Some(view)));
         let outputs = views
             .each_ref()
             .map(|view| blit_bindings(device, &gpu.present, &gpu.sampler, view));
@@ -327,6 +341,7 @@ pub fn setup(state: &egui_wgpu::RenderState) {
         composite: make_pipeline(device, "Torus • feedback", POST, FORMAT),
         present: make_pipeline(device, "Torus • present", BLIT, state.target_format),
         downsample: make_pipeline(device, "Torus • delay", BLIT, FORMAT),
+        spill: make_pipeline(device, "Torus • wet paint", paint::SOURCE, FORMAT),
         sampler: device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -360,7 +375,7 @@ impl egui_wgpu::CallbackTrait for Frame {
         if resize {
             let view = target(device, size);
             let echo = echo::Echo::new(device, gpu, &view, size, want_echo);
-            let bindings = inputs(device, gpu, &view, &echo.atlas, None);
+            let bindings = inputs(device, gpu, &view, &echo.atlas, &view, None);
             gpu.surface = Some(Surface {
                 targets: None,
                 size,
@@ -368,13 +383,44 @@ impl egui_wgpu::CallbackTrait for Frame {
                 bindings,
                 history: None,
                 echo,
+                paint: None,
             });
         }
         let mut frame = *self;
         let temporal = self.trace[3] > 0.;
+        let wet = self.lens[3] == crate::look::PAINT as f32 && self.fx[0] > 0.0001;
+        let surface = gpu.surface.as_ref().unwrap();
+        // Allocate on the first wet frame. Keep the bindings across dry beats
+        // so modulating from zero never reallocates or discards a transition.
+        if wet && surface.paint.is_none() {
+            let paint = paint::Paint::new(device, gpu, &surface.view, size);
+            let bind = |old| {
+                inputs(
+                    device,
+                    gpu,
+                    &surface.view,
+                    &surface.echo.atlas,
+                    &paint.view,
+                    old,
+                )
+            };
+            let bindings = bind(None);
+            let history_inputs = surface
+                .history
+                .as_ref()
+                .map(|h| h.views.each_ref().map(|v| bind(Some(v))));
+            let surface = gpu.surface.as_mut().unwrap();
+            surface.paint = Some(paint);
+            surface.bindings = bindings;
+            if let (Some(history), Some(updated)) = (&mut surface.history, history_inputs) {
+                history.inputs = updated;
+            }
+        }
         let surface = gpu.surface.as_ref().unwrap();
         if temporal && surface.history.is_none() {
-            let history = History::new(device, gpu, &surface.view, &surface.echo.atlas, size);
+            let field = surface.paint.as_ref().map_or(&surface.view, |p| &p.view);
+            let history =
+                History::new(device, gpu, &surface.view, &surface.echo.atlas, field, size);
             gpu.surface.as_mut().unwrap().history = Some(history);
             frame.transition[2] = 0.;
         }
@@ -383,6 +429,9 @@ impl egui_wgpu::CallbackTrait for Frame {
             surface.history = None;
         }
         let capture = surface.echo.advance(&mut frame);
+        if let Some(paint) = &mut surface.paint {
+            paint.advance(&mut frame, wet);
+        }
         queue.write_buffer(&gpu.uniforms, 0, bytemuck::bytes_of(&frame));
         let spatial = self.observer[3] > 0.;
         if spatial && self.tuning[3] == crate::look::MANDALA as f32 {
@@ -411,6 +460,9 @@ impl egui_wgpu::CallbackTrait for Frame {
         }
         if capture {
             surface.echo.record(encoder, &gpu.downsample);
+        }
+        if wet {
+            surface.paint.as_ref().unwrap().draw(encoder, &gpu.spill);
         }
         if let Some(history) = surface.history.as_mut() {
             history.draw(

@@ -127,6 +127,7 @@ fn styled(p:vec2f,c:vec3f,px:f32,amt:f32)->vec3f {
             }
             return c*0.73+glow;
         }
+        case 11:{ return paint_spill(p,c,px,amt); }
         default:{
             let ribbon=vec2f(cos(6.1*p.y+0.57*t),sin(4.0*p.x+0.26*t));
             var haze=vec3f(0.0);

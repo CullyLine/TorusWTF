@@ -2,6 +2,7 @@
 
 ## Beta — Local presets, screen accents and backgrounds
 
+- [**Paint Spill**](https://beta.torus.wtf/#paint-spill) adds music-driven drips and splashes to all ten visualizers. Choose it in **Style → Screen → Effect**.
 - **Scene → Visualizer** picks the scene. **+ Save** stores a named preset with a stage thumbnail. Open **My Presets** to load, edit, export or import a preset. The previous single save appears as **Saved look**.
 - Try **Geometry Heaven II** for a Cosmic Mandala mix with Octagram Bloom, bass-triggered RGB Fracture and a shockwave on drops.
 - **Bass Impact**, the 24th live signal, detects unusually strong bass hits. Use it to trigger one of five glitch effects independently of the screen style.

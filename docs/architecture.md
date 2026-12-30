@@ -64,6 +64,10 @@ Each of the twelve [backgrounds](../studio/src/background.wgsl) has a separate t
 
 All paths feed [post.wgsl](../studio/src/post.wgsl). Feedback, Datamosh and transitions use the previous image. The renderer alternates two textures and holds the outgoing image during a transition. [Echoes](../studio/src/render/echo.rs) samples six smaller captures from before the screen effects, so a delayed copy never contains its own reflection. [Snapshot capture](../studio/src/snapshot.rs) hides the controls for a frame, encodes a PNG in Rust and opens a desktop save dialog or a browser download.
 
+[Paint Spill](../studio/src/render/paint.rs) allocates two small textures on its first visible frame. [The pigment shader](../studio/src/pigment.wgsl) samples bright regions of the stage and carries the previous pigment along a flow field. Its four channels store thickness, dye, fresh light and airborne drops. [The screen shader](../studio/src/paint.wgsl) draws the contours, shadows and highlights at display resolution. Setting the amount to zero skips the simulation and clears its history for the next hit. Only the final image enters feedback.
+
+To compare the effect across all ten scenes, run `cargo test --release --locked --lib paint_pixels -- --ignored` in `studio/` with a GPU adapter. Set `TORUS_PAINT_SHEET=1` to write `target/paint-sheet.png` with the original image, quiet paint, a hit and the paint in motion.
+
 ## Local presets and compatibility
 
 [look.rs](../studio/src/look.rs) validates scene indices, signal assignments, layers, routes and control ranges when it reads a look. Serde supplies defaults for missing fields in older Studio saves. Preserve existing scene and signal indices, layer order and serialized field names when changing the catalog.

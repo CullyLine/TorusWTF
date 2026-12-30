@@ -36,6 +36,8 @@ struct Globals {
     sky_mix: vec4f,
     sky_drive: vec4f,
     sky_time: vec4f,
+    // Paint time step, history valid, splash age and latched impact.
+    paint: vec4f,
 };
 @group(0) @binding(0) var<uniform> g: Globals;
 

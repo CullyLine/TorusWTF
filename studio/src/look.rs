@@ -14,7 +14,8 @@ pub const PALETTES: [(&str, [u32; 3]); 6] = [
     ("Pearl", [0xffffff, 0xc4d6ef, 0x9599b4]),
 ];
 
-pub const STYLES: [&str; 11] = [
+pub const PAINT: usize = 11;
+pub const STYLES: [&str; 12] = [
     "None",
     "Matrix",
     "Pixel 8",
@@ -26,6 +27,7 @@ pub const STYLES: [&str; 11] = [
     "Sea Glass",
     "Firefly Hug",
     "Velvet Aurora",
+    "Paint Spill",
 ];
 pub const GLITCHES: [&str; 5] = [
     "Digital Tear",
@@ -397,6 +399,20 @@ impl Look {
         if hash == "#geometry-heaven-ii" {
             return Some(geometry_heaven());
         }
+        if hash == "#paint-spill" {
+            let mut look = Self {
+                style: PAINT,
+                palette: 2,
+                ..Self::default()
+            };
+            look.knobs.amount = 0.87;
+            look.routes[0] = Some(Route {
+                curve: Curve::Soft,
+                release: 0.46,
+                ..Route::new(6, Target::Amount, 0.55)
+            });
+            return Some(look);
+        }
         let scene = PRESETS.iter().position(|p| p.hash == hash)?;
         Some(Self {
             scene,
@@ -483,6 +499,15 @@ pub(crate) mod storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn paint_spill_is_an_opt_in_style_and_survives_preset_round_trips() {
+        let demo = Look::from_hash("#paint-spill").unwrap();
+        assert_eq!(STYLES[demo.style], "Paint Spill");
+        assert_eq!(STYLES[10], "Velvet Aurora");
+        assert!(demo.knobs.amount > 0.);
+        assert_eq!(Look::default().knobs.amount, 0.);
+        assert_eq!(decode(&serde_json::to_string(&demo).unwrap()), Some(demo));
+    }
     #[test]
     fn geometry_heaven_opens_without_a_local_library_and_round_trips() {
         let demo = Look::from_hash("#geometry-heaven-ii").unwrap();

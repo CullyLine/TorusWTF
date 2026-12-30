@@ -13,6 +13,73 @@ use util::DeviceExt;
 const W: u32 = 256;
 const H: u32 = 168;
 
+pub(super) fn readback<'a>(
+    device: &'a Device,
+    queue: &'a Queue,
+    [width, height]: [u32; 2],
+) -> impl Fn(&RenderPipeline, &BindGroup) -> Vec<u8> + 'a {
+    let size = Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
+    let texture = device.create_texture(&TextureDescriptor {
+        label: None,
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: FORMAT,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&Default::default());
+    let readback = device.create_buffer(&BufferDescriptor {
+        label: None,
+        size: u64::from(width * height * 4),
+        mapped_at_creation: false,
+        usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+    });
+    move |pipeline: &RenderPipeline, bindings: &BindGroup| {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: Operations {
+                        load: LoadOp::Clear(Color::BLACK),
+                        store: StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, bindings, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width * 4),
+                    rows_per_image: None,
+                },
+            },
+            size,
+        );
+        queue.submit([encoder.finish()]);
+        let slice = readback.slice(..);
+        slice.map_async(MapMode::Read, |result| result.unwrap());
+        device.poll(Maintain::Wait);
+        let pixels = slice.get_mapped_range().to_vec();
+        readback.unmap();
+        pixels
+    }
+}
+
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn layer_pixels() {
@@ -34,66 +101,10 @@ fn layer_pixels() {
             resource: uniforms.as_entire_binding(),
         }],
     });
-    let size = Extent3d {
-        width: W,
-        height: H,
-        depth_or_array_layers: 1,
-    };
-    let texture = device.create_texture(&TextureDescriptor {
-        label: None,
-        size,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: TextureDimension::D2,
-        format: FORMAT,
-        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
-    let view = texture.create_view(&Default::default());
-    let readback = device.create_buffer(&BufferDescriptor {
-        label: None,
-        size: u64::from(W * H * 4),
-        mapped_at_creation: false,
-        usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
-    });
+    let pixels = readback(&device, &queue, [W, H]);
     let render = |frame: &Frame| {
         queue.write_buffer(&uniforms, 0, bytemuck::bytes_of(frame));
-        let mut encoder = device.create_command_encoder(&Default::default());
-        {
-            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                color_attachments: &[Some(RenderPassColorAttachment {
-                    view: &view,
-                    resolve_target: None,
-                    ops: Operations {
-                        load: LoadOp::Clear(Color::BLACK),
-                        store: StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            pass.set_pipeline(&pipeline);
-            pass.set_bind_group(0, &bindings, &[]);
-            pass.draw(0..3, 0..1);
-        }
-        encoder.copy_texture_to_buffer(
-            texture.as_image_copy(),
-            TexelCopyBufferInfo {
-                buffer: &readback,
-                layout: TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(W * 4),
-                    rows_per_image: None,
-                },
-            },
-            size,
-        );
-        queue.submit([encoder.finish()]);
-        let slice = readback.slice(..);
-        slice.map_async(MapMode::Read, |result| result.unwrap());
-        device.poll(Maintain::Wait);
-        let pixels = slice.get_mapped_range().to_vec();
-        readback.unmap();
-        pixels
+        pixels(&pipeline, &bindings)
     };
     let mut failures = Vec::new();
     let mut rows = Vec::new();
@@ -156,15 +167,15 @@ fn layer_pixels() {
     let skies = background_pixels(render);
     if std::env::var_os("TORUS_LAYER_SHEET").is_some() {
         std::fs::create_dir_all("target").unwrap();
-        sheet("target/layer-sheet.png", rows);
-        sheet("target/background-sheet.png", skies);
+        sheet("target/layer-sheet.png", [W, H], rows);
+        sheet("target/background-sheet.png", [W, H], skies);
     }
     assert!(failures.is_empty(), "dim or missing previews: {failures:?}");
 }
 
 // Compare pairs on the same adapter. Only require a handful of changed RGB
 // pixels so low-light details and tiny sparks survive different rounding.
-fn differs(a: &[u8], b: &[u8]) -> bool {
+pub(super) fn differs(a: &[u8], b: &[u8]) -> bool {
     a.as_chunks::<4>()
         .0
         .iter()
@@ -229,16 +240,15 @@ fn background_pixels(render: impl Fn(&Frame) -> Vec<u8>) -> Vec<Vec<Vec<u8>>> {
     rows
 }
 
-// Each row shows individual layers followed by their combined output.
-fn sheet(path: &str, rows: Vec<Vec<Vec<u8>>>) {
+pub(super) fn sheet(path: &str, [w, h]: [u32; 2], rows: Vec<Vec<Vec<u8>>>) {
     let file = std::fs::File::create(path).unwrap();
-    let mut encoder = png::Encoder::new(file, W * rows[0].len() as u32, H * rows.len() as u32);
+    let mut encoder = png::Encoder::new(file, w * rows[0].len() as u32, h * rows.len() as u32);
     encoder.set_color(png::ColorType::Rgba);
     let mut data = Vec::new();
     for row in rows {
-        for line in 0..H as usize {
+        for line in 0..h as usize {
             for tile in &row {
-                data.extend_from_slice(&tile[line * W as usize * 4..(line + 1) * W as usize * 4]);
+                data.extend_from_slice(&tile[line * w as usize * 4..(line + 1) * w as usize * 4]);
             }
         }
     }

@@ -59,6 +59,11 @@ In **Scene**, try raising **Punch** for stronger hits or **Intensity** for more 
 
 In **Style → Screen**, choose **Octagram Bloom** and set **Style amount** to 0%. For a kaleidoscope that opens on a hit, edit the **Impact → Style amount** route in **Modulation** to use **Soft**, 150% depth and a 0.46 second release.
 
+For running color, choose **Paint Spill** in the same **Effect** menu. Bright shapes pick up glossy mint, pink and violet paint. Bass and kicks stretch the drips, mids bend their edges, and strong impacts and snares throw off small gold droplets. **Hue shift** rotates the colors.
+
+- [Preview Paint Spill on Cosmic Mandala](https://beta.torus.wtf/#paint-spill). The mix starts at 87% with **Impact** adding up to 55 percentage points. Press **Play demo** or open a track. Use **+ Save** to keep the mix.
+- For splashes that appear only on hits, start at 0% and try the **Soft** route above. For a thinner coat between beats, start around 40%.
+
 Under **Accents**, choose a **Glitch** and press **Preview**. Try **Digital Tear** for sideways jolts, **RGB Fracture** for split colors, **Signal Loss** for interference, **Datamosh** for lingering fragments or **Reality Break** for fractured geometry. Glitches work alongside the screen style.
 
 Leave **Glitch amount** at 0% and select **+ Bass Impact** for brief bursts. This adds a Pulse route for low hits that stand out from the recent groove. Choose **Edit Bass Impact** to adjust it. For more frequent hits, change the signal to **Kick**. For attacks across the spectrum, use **Impact**.
